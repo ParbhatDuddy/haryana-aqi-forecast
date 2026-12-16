@@ -52,6 +52,7 @@ class OpenAQConfig(BaseModel):
     timeout_seconds: float = Field(default=30.0, gt=0)
     max_retries: int = Field(default=5, ge=0)
     backoff_base_seconds: float = Field(default=1.5, gt=0)
+    max_backoff_seconds: float = Field(default=30.0, gt=0)
     timestamp_convention: Literal["period_ending_utc"] = "period_ending_utc"
 
 

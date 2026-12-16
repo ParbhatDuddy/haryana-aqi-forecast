@@ -123,8 +123,15 @@ def discover_coverage(
     console.print(table)
     console.print(
         f"Discovered {report.discovered_pm25_stations_count} PM2.5 stations, "
-        f"audited {report.audited_stations_count} (HTTP requests: {requests_used})."
+        f"audited {report.audited_stations_count}, "
+        f"failed {report.failed_audits_count} (HTTP requests: {requests_used})."
     )
+    if report.failed_audits:
+        for fail in report.failed_audits:
+            console.print(
+                f"[yellow]Failed audit:[/yellow] location={fail.location_id} "
+                f"sensor={fail.sensor_id} code={fail.error_code} retries={fail.retry_count}"
+            )
     md_out = output_md or cfg.paths.coverage_report_path
     json_out = output_json or cfg.paths.coverage_summary_json
     console.print(f"Saved coverage report to {md_out} and {json_out}.")

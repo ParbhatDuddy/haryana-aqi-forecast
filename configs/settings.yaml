@@ -22,10 +22,11 @@ apis:
     max_limit: 1000
     rate_limit_per_minute: 60
     rate_limit_per_hour: 2000
-    safe_requests_per_minute: 45
+    safe_requests_per_minute: 50
     timeout_seconds: 30.0
     max_retries: 5
     backoff_base_seconds: 1.5
+    max_backoff_seconds: 30.0
     timestamp_convention: period_ending_utc
 
   open_meteo:
@@ -94,11 +95,11 @@ coverage_discovery:
   search_radius_m: 25000
   target_min_years: 2.0
   min_metadata_span_days: 365
-  audit_lookback_days: 900
+  audit_lookback_days: 1095
   stubble_months: [10, 11]
   min_stubble_seasons: 2
-  max_candidates_per_city: 3
-  max_stations_to_audit: 45
+  max_candidates_per_city: 2
+  max_stations_to_audit: 36
   max_pages_per_sensor: 30
   stuck_sensor_consecutive_hours: 6
   impossible_low_ug_m3: 0.0

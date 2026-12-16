@@ -3,6 +3,7 @@
 from haryana_aqi.discovery.openaq_coverage import (
     CityCoverageAudit,
     CoverageReportResult,
+    FailedSensorAudit,
     OpenAQDiscoveryClient,
     StationAuditMetrics,
     discover_and_evaluate_coverage,
@@ -11,6 +12,7 @@ from haryana_aqi.discovery.openaq_coverage import (
 __all__ = [
     "CityCoverageAudit",
     "CoverageReportResult",
+    "FailedSensorAudit",
     "OpenAQDiscoveryClient",
     "StationAuditMetrics",
     "discover_and_evaluate_coverage",

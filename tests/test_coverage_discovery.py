@@ -20,6 +20,7 @@ from haryana_aqi.discovery.openaq_coverage import (
     OpenAQDiscoveryClient,
     OpenAQHourRecord,
     OpenAQLocation,
+    OpenAQRequestError,
     StationAuditMetrics,
     StationCandidate,
     analyze_hourly_coverage,
@@ -394,3 +395,420 @@ def test_cli_missing_openaq_key_exits_cleanly(
     result = runner.invoke(app, ["discover-coverage", "--env-file", str(empty_env)])
     assert result.exit_code == 1
     assert "Missing OPENAQ_API_KEY" in result.output
+
+
+def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
+    cfg = load_config()
+    base = {
+        "nearest_distance_km": 2.0,
+        "covered_target_cities": ["City"],
+        "latitude": 29.0,
+        "longitude": 77.0,
+        "owner_name": "HSPCB",
+        "provider_name": "CPCB",
+        "primary_pm25_sensor_id": 1,
+        "available_pollutants": ["pm25", "pm10"],
+        "actual_first_utc": datetime(2025, 2, 19, tzinfo=UTC),
+        "actual_last_utc": datetime(2026, 12, 15, tzinfo=UTC),
+        "actual_first_ist": "2025-02-19 05:30 IST",
+        "actual_last_ist": "2026-12-15 05:30 IST",
+        "span_days": 664.0,
+        "span_years": 1.82,
+        "recent_gap_days": 1.0,
+        "total_grid_hours": 15936,
+        "observed_hours": 14800,
+        "missing_hours": 1136,
+        "overall_missing_pct": 7.1,
+        "monthly_missing_pct": {"2026-11": 4.0},
+        "median_monthly_missing_pct": 6.0,
+        "max_monthly_missing_pct": 14.0,
+        "num_outages": 10,
+        "median_outage_hours": 2.0,
+        "p95_outage_hours": 8.0,
+        "max_outage_hours": 18,
+        "out_of_range_hours": 0,
+        "out_of_range_pct": 0.0,
+        "stuck_sensor_hours": 0,
+        "stuck_sensor_pct": 0.0,
+        "usable_hours": 14800,
+        "usable_pct": 92.8,
+        "stubble_season_completeness_pct": {"2025-OctNov": 95.0, "2026-OctNov": 96.0},
+        "stubble_seasons_ge_50pct": 2,
+        "stubble_seasons_ge_75pct": 2,
+        "meets_strict_target": False,
+    }
+    audited = [
+        StationAuditMetrics.model_validate(
+            {
+                **base,
+                "location_id": 8118,
+                "name": "Strict AirNow",
+                "nearest_target_city": "Delhi",
+                "nearest_subregion": "delhi_ncr",
+                "span_years": 2.95,
+                "meets_strict_target": True,
+                "quality_score": 98.0,
+            }
+        ),
+        StationAuditMetrics.model_validate(
+            {
+                **base,
+                "location_id": 233415,
+                "name": "Sector 22 Chandigarh",
+                "nearest_target_city": "Chandigarh",
+                "nearest_subregion": "chandigarh_tricity",
+                "quality_score": 94.0,
+            }
+        ),
+        StationAuditMetrics.model_validate(
+            {
+                **base,
+                "location_id": 10910,
+                "name": "Karnal Sector-12",
+                "nearest_target_city": "Karnal",
+                "nearest_subregion": "north_haryana",
+                "span_years": 1.2,
+                "quality_score": 89.0,
+            }
+        ),
+        StationAuditMetrics.model_validate(
+            {
+                **base,
+                "location_id": 6952,
+                "name": "Sirsa F-Block",
+                "nearest_target_city": "Sirsa",
+                "nearest_subregion": "central_west_haryana",
+                "span_years": 1.2,
+                "quality_score": 87.0,
+            }
+        ),
+    ]
+    recommended, _ = recommend_stations(audited, cfg)
+    assert len(recommended) == 4
+    assert recommended[0].location_id == 8118
+    assert recommended[0].recommendation_reason.startswith("[Tier 1 >=2y]")
+    assert all(st.recommendation_reason.startswith("[Tier 2") for st in recommended[1:])
+
+
+def test_http_408_exhaustion_bounded_backoff_and_jitter(tmp_path: Path) -> None:
+    cfg = load_config()
+    openaq_cfg = cfg.apis.openaq.model_copy(
+        update={
+            "max_retries": 3,
+            "backoff_base_seconds": 4.0,
+            "max_backoff_seconds": 10.0,
+        }
+    )
+    sleeps: list[float] = []
+
+    with respx.mock(base_url="https://api.openaq.org/v3") as router:
+        route = router.get("/sensors/14248667/hours").mock(
+            return_value=httpx.Response(408, json={"detail": "Request Timeout"})
+        )
+        with (
+            OpenAQDiscoveryClient(
+                api_key=SecretStr("dummy-key"),
+                config=openaq_cfg,
+                cache_dir=tmp_path / "cache",
+                sleep_fn=sleeps.append,
+                jitter_fn=lambda lo, hi: (lo + hi) / 2.0,
+                min_request_interval_seconds=0.0,
+            ) as client,
+            pytest.raises(OpenAQRequestError) as exc_info,
+        ):
+            client.fetch_sensor_hours(
+                14248667,
+                datetime_from=datetime(2025, 11, 1, tzinfo=UTC),
+                datetime_to=datetime(2025, 11, 2, tzinfo=UTC),
+            )
+
+    assert route.call_count == 4  # initial attempt + 3 retries
+    assert exc_info.value.status_code == 408
+    assert exc_info.value.retry_count == 3
+    # Attempt 0: 4.0 + 0.5 = 4.5; Attempt 1: 8.0 + 1.0 = 9.0; Attempt 2: capped at 10.0
+    assert sleeps == [4.5, 9.0, 10.0]
+    # Failed 408 response must never be cached.
+    assert list((tmp_path / "cache").glob("*.json")) == []
+
+
+def test_successful_retry_across_408_503_504_and_retry_after(tmp_path: Path) -> None:
+    cfg = load_config()
+    openaq_cfg = cfg.apis.openaq.model_copy(update={"max_retries": 4, "backoff_base_seconds": 1.0})
+    hours_payload = json.loads(
+        (FIXTURES_DIR / "openaq_hours_sample.json").read_text(encoding="utf-8")
+    )
+    sleeps: list[float] = []
+
+    with respx.mock(base_url="https://api.openaq.org/v3") as router:
+        route = router.get("/sensors/800001/hours").mock(
+            side_effect=[
+                httpx.Response(408, json={"detail": "timeout"}),
+                httpx.Response(503, headers={"Retry-After": "3"}, json={"detail": "unavailable"}),
+                httpx.Response(504, json={"detail": "gateway timeout"}),
+                httpx.Response(200, json=hours_payload),
+            ]
+        )
+        with OpenAQDiscoveryClient(
+            api_key=SecretStr("dummy-key"),
+            config=openaq_cfg,
+            cache_dir=tmp_path / "cache",
+            sleep_fn=sleeps.append,
+            jitter_fn=lambda _lo, _hi: 0.0,
+            min_request_interval_seconds=0.0,
+        ) as client:
+            first = client.fetch_sensor_hours(
+                800001,
+                datetime_from=datetime(2025, 11, 1, tzinfo=UTC),
+                datetime_to=datetime(2025, 11, 2, tzinfo=UTC),
+            )
+            # Second call must reuse cached page with zero extra HTTP calls.
+            second = client.fetch_sensor_hours(
+                800001,
+                datetime_from=datetime(2025, 11, 1, tzinfo=UTC),
+                datetime_to=datetime(2025, 11, 2, tzinfo=UTC),
+            )
+
+    assert len(first) == 3
+    assert len(second) == 3
+    assert route.call_count == 4
+    assert sleeps == [1.0, 3.0, 4.0]
+
+
+def test_partial_hourly_cache_preserved_and_resumed_after_408(tmp_path: Path) -> None:
+    cfg = load_config()
+    openaq_cfg = cfg.apis.openaq.model_copy(update={"max_retries": 1, "max_limit": 2})
+    hours_payload = json.loads(
+        (FIXTURES_DIR / "openaq_hours_sample.json").read_text(encoding="utf-8")
+    )
+    page1_payload: dict[str, Any] = {
+        "meta": {"found": 3, "limit": 2, "page": 1},
+        "results": hours_payload["results"][:2],
+    }
+    page2_payload: dict[str, Any] = {
+        "meta": {"found": 3, "limit": 2, "page": 2},
+        "results": hours_payload["results"][2:],
+    }
+    cache_dir = tmp_path / "cache"
+    requested_pages: list[str] = []
+
+    def _run1_handler(request: httpx.Request) -> httpx.Response:
+        page = request.url.params.get("page", "1")
+        requested_pages.append(f"run1:p{page}")
+        if page == "1":
+            return httpx.Response(200, json=page1_payload)
+        return httpx.Response(408, json={"detail": "timeout on page 2"})
+
+    client1 = httpx.Client(
+        base_url="https://api.openaq.org/v3",
+        transport=httpx.MockTransport(_run1_handler),
+    )
+    with (
+        OpenAQDiscoveryClient(
+            api_key=SecretStr("dummy-key"),
+            config=openaq_cfg,
+            cache_dir=cache_dir,
+            http_client=client1,
+            sleep_fn=lambda _s: None,
+            min_request_interval_seconds=0.0,
+        ) as c1,
+        pytest.raises(OpenAQRequestError),
+    ):
+        c1.fetch_sensor_hours(
+            14248667,
+            datetime_from=datetime(2025, 11, 1, tzinfo=UTC),
+            datetime_to=datetime(2025, 11, 2, tzinfo=UTC),
+        )
+
+    assert requested_pages == ["run1:p1", "run1:p2", "run1:p2"]
+    assert len(list(cache_dir.glob("sensors_14248667_hours_*.json"))) == 1
+
+    def _run2_handler(request: httpx.Request) -> httpx.Response:
+        page = request.url.params.get("page", "1")
+        requested_pages.append(f"run2:p{page}")
+        if page == "2":
+            return httpx.Response(200, json=page2_payload)
+        return httpx.Response(500)
+
+    client2 = httpx.Client(
+        base_url="https://api.openaq.org/v3",
+        transport=httpx.MockTransport(_run2_handler),
+    )
+    with OpenAQDiscoveryClient(
+        api_key=SecretStr("dummy-key"),
+        config=openaq_cfg,
+        cache_dir=cache_dir,
+        http_client=client2,
+        sleep_fn=lambda _s: None,
+        min_request_interval_seconds=0.0,
+    ) as c2:
+        records = c2.fetch_sensor_hours(
+            14248667,
+            datetime_from=datetime(2025, 11, 1, tzinfo=UTC),
+            datetime_to=datetime(2025, 11, 2, tzinfo=UTC),
+        )
+
+    assert len(records) == 3
+    # Page 1 was NOT re-downloaded in run 2; only page 2 hit the network.
+    assert requested_pages == ["run1:p1", "run1:p2", "run1:p2", "run2:p2"]
+
+
+def test_discovery_continues_after_sensor_408_and_distinguishes_failures(tmp_path: Path) -> None:
+    base_cfg = load_config()
+    small_cfg: AppConfig = base_cfg.model_copy(
+        update={
+            "apis": base_cfg.apis.model_copy(
+                update={"openaq": base_cfg.apis.openaq.model_copy(update={"max_retries": 2})}
+            ),
+            "regions": RegionsConfig(
+                cities=[
+                    CityTarget(
+                        name="Panipat",
+                        state="Haryana",
+                        subregion="central_west_haryana",
+                        latitude=29.39,
+                        longitude=76.97,
+                    )
+                ]
+            ),
+            "coverage_discovery": base_cfg.coverage_discovery.model_copy(
+                update={"min_metadata_span_days": 30, "audit_lookback_days": 10}
+            ),
+        }
+    )
+
+    hours_payload = json.loads(
+        (FIXTURES_DIR / "openaq_hours_sample.json").read_text(encoding="utf-8")
+    )
+    locations_payload = {
+        "meta": {"found": 4},
+        "results": [
+            {
+                "id": 6958,
+                "name": "Sector-18, Panipat - HSPCB",
+                "isMobile": False,
+                "isMonitor": True,
+                "coordinates": {"latitude": 29.435, "longitude": 76.975},
+                "sensors": [
+                    {
+                        "id": 14248667,
+                        "name": "pm25 ug/m3",
+                        "parameter": {"id": 2, "name": "pm25", "units": "µg/m³"},
+                    }
+                ],
+                "datetimeFirst": {"utc": "2024-01-01T00:00:00Z"},
+                "datetimeLast": {"utc": "2025-11-02T00:00:00Z"},
+            },
+            {
+                "id": 900010,
+                "name": "Healthy Neighbor Station",
+                "isMobile": False,
+                "isMonitor": True,
+                "coordinates": {"latitude": 29.40, "longitude": 76.98},
+                "sensors": [
+                    {
+                        "id": 800010,
+                        "name": "pm25 ug/m3",
+                        "parameter": {"id": 2, "name": "pm25", "units": "µg/m³"},
+                    }
+                ],
+                "datetimeFirst": {"utc": "2024-01-01T00:00:00Z"},
+                "datetimeLast": {"utc": "2025-11-02T00:00:00Z"},
+            },
+            {
+                "id": 900011,
+                "name": "Zero Obs Active Station",
+                "isMobile": False,
+                "isMonitor": True,
+                "coordinates": {"latitude": 29.41, "longitude": 76.99},
+                "sensors": [
+                    {
+                        "id": 800011,
+                        "name": "pm25 ug/m3",
+                        "parameter": {"id": 2, "name": "pm25", "units": "µg/m³"},
+                    }
+                ],
+                "datetimeFirst": {"utc": "2024-01-01T00:00:00Z"},
+                "datetimeLast": {"utc": "2025-11-02T00:00:00Z"},
+            },
+            {
+                "id": 900012,
+                "name": "Legacy Inactive Station",
+                "isMobile": False,
+                "isMonitor": True,
+                "coordinates": {"latitude": 29.42, "longitude": 77.00},
+                "sensors": [
+                    {
+                        "id": 800012,
+                        "name": "pm25 ug/m3",
+                        "parameter": {"id": 2, "name": "pm25", "units": "µg/m³"},
+                    }
+                ],
+                "datetimeFirst": {"utc": "2022-01-01T00:00:00Z"},
+                "datetimeLast": {"utc": "2022-01-10T00:00:00Z"},
+            },
+        ],
+    }
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/locations"):
+            return httpx.Response(200, json=locations_payload)
+        if "/sensors/14248667/hours" in request.url.path:
+            return httpx.Response(408, json={"detail": "timeout"})
+        if "/sensors/800010/hours" in request.url.path:
+            page = request.url.params.get("page", "1")
+            return httpx.Response(
+                200,
+                json=hours_payload if page == "1" else {"meta": {"found": 0}, "results": []},
+            )
+        if "/sensors/800011/hours" in request.url.path:
+            return httpx.Response(200, json={"meta": {"found": 0}, "results": []})
+        return httpx.Response(404)
+
+    http_client = httpx.Client(
+        base_url="https://api.openaq.org/v3",
+        transport=httpx.MockTransport(_handler),
+    )
+
+    md_out = tmp_path / "coverage_report.md"
+    json_out = tmp_path / "coverage_summary.json"
+    with OpenAQDiscoveryClient(
+        api_key=SecretStr("fixture-key"),
+        config=small_cfg.apis.openaq,
+        cache_dir=tmp_path / "cache",
+        http_client=http_client,
+        sleep_fn=lambda _s: None,
+        min_request_interval_seconds=0.0,
+    ) as client:
+        report = discover_and_evaluate_coverage(
+            client=client,
+            config=small_cfg,
+            now_utc=datetime(2025, 11, 2, 0, 0, tzinfo=UTC),
+            output_md=md_out,
+            output_json=json_out,
+        )
+
+    assert report.failed_audits_count == 1
+    assert len(report.failed_audits) == 1
+    failed = report.failed_audits[0]
+    assert failed.location_id == 6958
+    assert failed.sensor_id == 14248667
+    assert failed.error_code == 408
+    assert failed.retry_count == 2
+
+    # 900010 and 900011 completed; 6958 is NOT marked as audited or zero-obs.
+    audited_ids = {s.location_id for s in report.audited_stations}
+    assert audited_ids == {900010, 900011}
+    assert 6958 not in audited_ids
+    assert report.city_summaries[0].audited_station_ids == [900010, 900011]
+    assert report.city_summaries[0].failed_station_ids == [6958]
+
+    assert md_out.exists()
+    assert json_out.exists()
+    md_text = md_out.read_text(encoding="utf-8")
+    assert "## Failed Sensor Audits" in md_text
+    assert "| 6958 | Sector-18, Panipat - HSPCB | Panipat | 14248667 | 408 | 2 |" in md_text
+    assert "900011 (Zero Obs Active Station, Panipat)" in md_text
+    assert (
+        "6958 (Sector-18, Panipat - HSPCB"
+        not in md_text.split("## Failed Sensor Audits")[1].split("## Inactive")[1]
+    )
