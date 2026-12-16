@@ -1,0 +1,45 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.egg-info/
+dist/
+build/
+
+# Tool caches & test coverage
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Raw API caches & generated datasets (keep folder tracked)
+data/*
+!data/.gitkeep
+
+# Experiment tracking & model artifacts
+mlruns/
+mlartifacts/
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.joblib
+*.pkl
+*.log
+
+# Notebook checkpoints
+.ipynb_checkpoints/
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

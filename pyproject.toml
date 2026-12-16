@@ -1,0 +1,65 @@
+[project]
+name = "haryana-aqi-forecast"
+version = "0.1.0"
+description = "Hourly PM2.5 forecasting (24/48/72h) with uncertainty intervals for Haryana, Chandigarh, and Delhi-NCR using weather and NASA FIRMS satellite fire features."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.12,<3.16"
+authors = [
+  { name = "ParbhatDuddy", email = "duddyparbhat@gmail.com" },
+]
+dependencies = [
+  "httpx>=0.28.1",
+  "pydantic>=2.10.6",
+  "pydantic-settings>=2.7.1",
+  "python-dotenv>=1.0.1",
+  "pyyaml>=6.0.2",
+  "rich>=13.9.4",
+  "typer>=0.15.1",
+  "tzdata>=2024.2",
+]
+
+[dependency-groups]
+dev = [
+  "pre-commit>=4.1.0",
+  "pyright>=1.1.390",
+  "pytest>=8.3.4",
+  "pytest-cov>=6.0.0",
+  "respx>=0.22.0",
+  "ruff>=0.9.4",
+  "types-PyYAML>=6.0.12.20241230",
+]
+
+[project.scripts]
+haryana-aqi = "haryana_aqi.cli:app"
+
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/haryana_aqi"]
+
+[tool.ruff]
+target-version = "py315"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["B008"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["haryana_aqi"]
+
+[tool.pyright]
+pythonVersion = "3.15"
+pythonPlatform = "All"
+typeCheckingMode = "strict"
+include = ["src", "tests", "scripts"]
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -q"

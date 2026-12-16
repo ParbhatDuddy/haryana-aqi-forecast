@@ -1,0 +1,107 @@
+project:
+  name: haryana-aqi-forecast
+  display_name: Haryana & Delhi-NCR Hourly PM2.5 Forecast
+  disclaimer: >
+    Informational portfolio project only — NOT an official AQI source or health advisory.
+    Consult CPCB (https://airquality.cpcb.gov.in/) or SAFAR for official air quality guidance.
+  storage_timezone: UTC
+  display_timezone: Asia/Kolkata
+  random_seed: 42
+
+paths:
+  raw_data_dir: data/raw
+  discovery_cache_dir: data/raw/openaq_discovery
+  coverage_report_path: docs/coverage_report.md
+  coverage_summary_json: docs/coverage_summary.json
+
+apis:
+  openaq:
+    base_url: https://api.openaq.org/v3
+    pm25_parameter_id: 2
+    max_radius_m: 25000
+    max_limit: 1000
+    rate_limit_per_minute: 60
+    rate_limit_per_hour: 2000
+    safe_requests_per_minute: 45
+    timeout_seconds: 30.0
+    max_retries: 5
+    backoff_base_seconds: 1.5
+    timestamp_convention: period_ending_utc
+
+  open_meteo:
+    archive_url: https://archive-api.open-meteo.com/v1/archive
+    forecast_url: https://api.open-meteo.com/v1/forecast
+    air_quality_url: https://air-quality-api.open-meteo.com/v1/air-quality
+    default_timezone: UTC
+    wind_speed_unit: ms
+    rate_limit_per_minute: 600
+    rate_limit_per_hour: 5000
+    rate_limit_per_day: 10000
+
+  nasa_firms:
+    area_csv_base_url: https://firms.modaps.eosdis.nasa.gov/api/area/csv
+    availability_csv_base_url: https://firms.modaps.eosdis.nasa.gov/api/data_availability/csv
+    max_day_range: 5
+    rate_limit_transactions_per_10min: 5000
+    archive_sources:
+      - VIIRS_SNPP_SP
+      - VIIRS_NOAA20_SP
+    nrt_sources:
+      - VIIRS_SNPP_NRT
+      - VIIRS_NOAA20_NRT
+
+cpcb_pm25_breakpoints:
+  # Official CPCB National AQI PM2.5 breakpoints (24-hr avg ug/m3)
+  # Stored in config; hourly PM2.5 uses these breakpoints strictly as indicative categories.
+  - category: Good
+    aqi_min: 0
+    aqi_max: 50
+    pm25_min: 0.0
+    pm25_max: 30.0
+    color: "#00B050"
+  - category: Satisfactory
+    aqi_min: 51
+    aqi_max: 100
+    pm25_min: 30.0
+    pm25_max: 60.0
+    color: "#92D050"
+  - category: Moderately Polluted
+    aqi_min: 101
+    aqi_max: 200
+    pm25_min: 60.0
+    pm25_max: 90.0
+    color: "#FFFF00"
+  - category: Poor
+    aqi_min: 201
+    aqi_max: 300
+    pm25_min: 90.0
+    pm25_max: 120.0
+    color: "#FF9900"
+  - category: Very Poor
+    aqi_min: 301
+    aqi_max: 400
+    pm25_min: 120.0
+    pm25_max: 250.0
+    color: "#FF0000"
+  - category: Severe
+    aqi_min: 401
+    aqi_max: 500
+    pm25_min: 250.0
+    pm25_max: null
+    color: "#C00000"
+
+coverage_discovery:
+  search_radius_m: 25000
+  target_min_years: 2.0
+  min_metadata_span_days: 365
+  audit_lookback_days: 900
+  stubble_months: [10, 11]
+  min_stubble_seasons: 2
+  max_candidates_per_city: 3
+  max_stations_to_audit: 45
+  max_pages_per_sensor: 30
+  stuck_sensor_consecutive_hours: 6
+  impossible_low_ug_m3: 0.0
+  impossible_high_ug_m3: 1000.0
+  recommend_min_stations: 4
+  recommend_max_stations: 8

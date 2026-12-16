@@ -1,0 +1,130 @@
+# Target cities across Haryana, Chandigarh Tricity, and Delhi-NCR.
+# OpenAQ v3 /v3/locations supports up to radius=25000 meters (25 km), which
+# intentionally captures nearby stations outside strict municipal limits.
+
+cities:
+  - name: Ambala
+    state: Haryana
+    subregion: north_haryana
+    latitude: 30.3782
+    longitude: 76.7767
+    search_radius_m: 25000
+
+  - name: Panchkula
+    state: Haryana
+    subregion: chandigarh_tricity
+    latitude: 30.6942
+    longitude: 76.8606
+    search_radius_m: 25000
+
+  - name: Chandigarh
+    state: Chandigarh
+    subregion: chandigarh_tricity
+    latitude: 30.7333
+    longitude: 76.7794
+    search_radius_m: 25000
+
+  - name: Yamunanagar
+    state: Haryana
+    subregion: north_haryana
+    latitude: 30.1290
+    longitude: 77.2674
+    search_radius_m: 25000
+
+  - name: Kurukshetra
+    state: Haryana
+    subregion: north_haryana
+    latitude: 29.9695
+    longitude: 76.8783
+    search_radius_m: 25000
+
+  - name: Kaithal
+    state: Haryana
+    subregion: north_haryana
+    latitude: 29.8015
+    longitude: 76.3986
+    search_radius_m: 25000
+
+  - name: Karnal
+    state: Haryana
+    subregion: north_haryana
+    latitude: 29.6857
+    longitude: 76.9905
+    search_radius_m: 25000
+
+  - name: Jind
+    state: Haryana
+    subregion: central_west_haryana
+    latitude: 29.3200
+    longitude: 76.3200
+    search_radius_m: 25000
+
+  - name: Hisar
+    state: Haryana
+    subregion: central_west_haryana
+    latitude: 29.1492
+    longitude: 75.7217
+    search_radius_m: 25000
+
+  - name: Sirsa
+    state: Haryana
+    subregion: central_west_haryana
+    latitude: 29.5336
+    longitude: 75.0177
+    search_radius_m: 25000
+
+  - name: Panipat
+    state: Haryana
+    subregion: central_west_haryana
+    latitude: 29.3900
+    longitude: 76.9700
+    search_radius_m: 25000
+
+  - name: Sonipat
+    state: Haryana
+    subregion: haryana_ncr
+    latitude: 28.9800
+    longitude: 77.0200
+    search_radius_m: 25000
+
+  - name: Rohtak
+    state: Haryana
+    subregion: central_west_haryana
+    latitude: 28.8945
+    longitude: 76.5892
+    search_radius_m: 25000
+
+  - name: Gurugram
+    state: Haryana
+    subregion: haryana_ncr
+    latitude: 28.4595
+    longitude: 77.0266
+    search_radius_m: 25000
+
+  - name: Faridabad
+    state: Haryana
+    subregion: haryana_ncr
+    latitude: 28.4089
+    longitude: 77.3178
+    search_radius_m: 25000
+
+  - name: Delhi
+    state: Delhi
+    subregion: delhi_ncr
+    latitude: 28.6139
+    longitude: 77.2090
+    search_radius_m: 25000
+
+  - name: Noida
+    state: Uttar Pradesh
+    subregion: delhi_ncr
+    latitude: 28.5355
+    longitude: 77.3910
+    search_radius_m: 25000
+
+  - name: Ghaziabad
+    state: Uttar Pradesh
+    subregion: delhi_ncr
+    latitude: 28.6692
+    longitude: 77.4538
+    search_radius_m: 25000
