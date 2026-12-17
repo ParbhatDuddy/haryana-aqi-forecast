@@ -35,6 +35,10 @@ class PathsConfig(BaseModel):
 
     raw_data_dir: Path
     discovery_cache_dir: Path
+    processed_data_dir: Path = Path("data/processed")
+    duckdb_path: Path = Path("data/aqi.duckdb")
+    cache_manifest_path: Path = Path("data/raw/cache_manifest.jsonl")
+    ingestion_manifest_path: Path = Path("data/processed/ingestion_manifest.json")
     coverage_report_path: Path
     coverage_summary_json: Path
 
@@ -48,7 +52,7 @@ class OpenAQConfig(BaseModel):
     max_limit: int = Field(default=1000, le=1000, gt=0)
     rate_limit_per_minute: int = 60
     rate_limit_per_hour: int = 2000
-    safe_requests_per_minute: int = Field(default=45, gt=0, le=60)
+    safe_requests_per_minute: int = Field(default=55, gt=0, le=60)
     timeout_seconds: float = Field(default=30.0, gt=0)
     max_retries: int = Field(default=5, ge=0)
     backoff_base_seconds: float = Field(default=1.5, gt=0)
@@ -113,12 +117,19 @@ class CoverageDiscoveryConfig(BaseModel):
     search_radius_m: int = Field(default=25000, gt=0, le=25000)
     target_min_years: float = Field(default=2.0, gt=0)
     min_metadata_span_days: int = Field(default=365, ge=0)
-    audit_lookback_days: int = Field(default=900, gt=0)
+    audit_lookback_days: int = Field(default=1095, gt=0)
+    chunk_days: int = Field(default=90, gt=0, le=180)
     stubble_months: list[int] = Field(default_factory=lambda: [10, 11])
     min_stubble_seasons: int = Field(default=2, ge=1)
     max_candidates_per_city: int = Field(default=3, ge=1)
-    max_stations_to_audit: int = Field(default=45, ge=1)
-    max_pages_per_sensor: int = Field(default=30, ge=1)
+    max_stations_to_audit: int = Field(default=48, ge=1)
+    max_pages_per_chunk: int = Field(default=10, ge=1)
+    max_failed_chunks_per_sensor: int = Field(default=3, ge=1)
+    exclude_stale_from_audit: bool = True
+    stale_metadata_days: int = Field(default=45, ge=1)
+    priority_location_ids: list[int] = Field(
+        default_factory=lambda: [10921, 3410004, 10825, 6958, 8118]
+    )
     stuck_sensor_consecutive_hours: int = Field(default=6, ge=2)
     impossible_low_ug_m3: float = 0.0
     impossible_high_ug_m3: float = 1000.0
@@ -152,6 +163,95 @@ class RegionsConfig(BaseModel):
     cities: list[CityTarget] = Field(min_length=1)
 
 
+class StationQCConfig(BaseModel):
+    """Station-aware provisional QC thresholds."""
+
+    review_ceiling: float = Field(default=1000.0, gt=0.0)
+    hard_fault_ceiling: float = Field(default=3000.0, gt=0.0)
+    suspect_run_hours: int = Field(default=6, ge=2)
+    confirmed_run_hours: int = Field(default=12, ge=3)
+    keep_unresolved_extreme: bool = False
+
+    @model_validator(mode="after")
+    def _validate_qc_bounds(self) -> StationQCConfig:
+        if self.hard_fault_ceiling <= self.review_ceiling:
+            raise ValueError("hard_fault_ceiling must be > review_ceiling")
+        if self.confirmed_run_hours < self.suspect_run_hours:
+            raise ValueError("confirmed_run_hours must be >= suspect_run_hours")
+        return self
+
+
+class StationSpec(BaseModel):
+    """Approved Phase 1+ station and primary PM2.5 sensor specification."""
+
+    location_id: int
+    name: str
+    city: str
+    state: str
+    subregion: str
+    role: Literal["core_target", "supporting_historical"]
+    provider: str
+    owner: str
+    latitude: float = Field(ge=-90.0, le=90.0)
+    longitude: float = Field(ge=-180.0, le=180.0)
+    primary_pm25_sensor_id: int
+    pm25_only: bool = False
+    integer_resolution: bool = False
+    aux_pollutants: list[str] = Field(default_factory=list)
+    qc: StationQCConfig = Field(default_factory=StationQCConfig)
+    notes: str = ""
+
+
+class StationsConfig(BaseModel):
+    """Registry of approved stations."""
+
+    stations: list[StationSpec] = Field(min_length=1)
+
+
+class FirmsIngestionConfig(BaseModel):
+    """NASA FIRMS bounding box, chunking, and cross-product matching settings."""
+
+    bbox_west: float = Field(default=72.5, ge=-180.0, le=180.0)
+    bbox_south: float = Field(default=27.0, ge=-90.0, le=90.0)
+    bbox_east: float = Field(default=78.5, ge=-180.0, le=180.0)
+    bbox_north: float = Field(default=32.5, ge=-90.0, le=90.0)
+    day_range: int = Field(default=5, ge=1, le=5)
+    match_tolerance_meters: float = Field(default=500.0, gt=0.0)
+
+    def area_param(self) -> str:
+        """Return `west,south,east,north` string for FIRMS Area API."""
+        return f"{self.bbox_west},{self.bbox_south},{self.bbox_east},{self.bbox_north}"
+
+
+class QCConfig(BaseModel):
+    """Global QC corroboration and extreme-continuity settings."""
+
+    negative_floor_ug_m3: float = 0.0
+    isolated_jump_ratio: float = Field(default=8.0, gt=1.0)
+    isolated_neighbor_max_ug_m3: float = Field(default=100.0, gt=0.0)
+    stuck_min_aux_obs: int = Field(default=8, ge=2)
+    stuck_min_neighbor_obs: int = Field(default=8, ge=2)
+    stuck_neighbor_radius_km: float = Field(default=35.0, gt=0.0)
+    stuck_pm10_min_std: float = Field(default=5.0, gt=0.0)
+    stuck_no2_min_std: float = Field(default=2.0, gt=0.0)
+    stuck_neighbor_pm25_min_std: float = Field(default=10.0, gt=0.0)
+    stuck_neighbor_pm25_min_range: float = Field(default=25.0, gt=0.0)
+
+
+class IngestionConfig(BaseModel):
+    """Phase 1 ingestion settings."""
+
+    backfill_start_date: str = "2023-12-18"
+    openaq_chunk_days: int = Field(default=90, ge=1, le=180)
+    openaq_max_pages_per_chunk: int = Field(default=10, ge=1)
+    openaq_max_failed_chunks_per_sensor: int = Field(default=3, ge=1)
+    open_meteo_archive_chunk_days: int = Field(default=180, ge=1, le=366)
+    open_meteo_forecast_days: int = Field(default=3, ge=1, le=7)
+    cams_forecast_days: int = Field(default=5, ge=1, le=5)
+    firms: FirmsIngestionConfig = Field(default_factory=FirmsIngestionConfig)
+    qc: QCConfig = Field(default_factory=QCConfig)
+
+
 class AppConfig(BaseModel):
     """Combined validated application configuration."""
 
@@ -160,6 +260,7 @@ class AppConfig(BaseModel):
     apis: ApisConfig
     cpcb_pm25_breakpoints: list[CpcbBreakpoint] = Field(min_length=6)
     coverage_discovery: CoverageDiscoveryConfig
+    ingestion: IngestionConfig = Field(default_factory=IngestionConfig)
     regions: RegionsConfig
 
 
@@ -216,6 +317,14 @@ def load_config(
     settings_data = _load_yaml(settings_path)
     regions_data = _load_yaml(regions_path)
     return AppConfig.model_validate({**settings_data, "regions": regions_data})
+
+
+def load_stations_config(
+    stations_path: Path = Path("configs/stations.yaml"),
+) -> StationsConfig:
+    """Load and validate approved station-to-sensor registry."""
+    stations_data = _load_yaml(stations_path)
+    return StationsConfig.model_validate(stations_data)
 
 
 def load_env_settings(env_file: Path | None = Path(".env")) -> EnvSettings:

@@ -25,9 +25,11 @@ from haryana_aqi.discovery.openaq_coverage import (
     StationCandidate,
     analyze_hourly_coverage,
     build_station_candidates,
+    classify_station_jurisdiction,
     discover_and_evaluate_coverage,
     haversine_km,
     recommend_stations,
+    select_candidates_for_audit,
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -156,6 +158,10 @@ def test_hourly_coverage_outages_stuck_and_stubble_seasons() -> None:
         is_monitor=True,
         owner_name="HSPCB",
         provider_name="CPCB",
+        provider_reliability_tier="reference",
+        jurisdiction_state="Haryana",
+        jurisdiction_city="Karnal",
+        jurisdiction_subregion="north_haryana",
         available_pollutants=["no2", "pm10", "pm25"],
         pm25_sensor_ids=[5001],
         primary_pm25_sensor_id=5001,
@@ -192,6 +198,7 @@ def test_recommend_stations_balances_subregions() -> None:
         "longitude": 77.0,
         "owner_name": "PCB",
         "provider_name": "CPCB",
+        "provider_reliability_tier": "reference",
         "primary_pm25_sensor_id": 1,
         "available_pollutants": ["pm25", "pm10"],
         "actual_first_utc": datetime(2024, 1, 1, tzinfo=UTC),
@@ -229,6 +236,9 @@ def test_recommend_stations_balances_subregions() -> None:
                 **base,
                 "location_id": 1,
                 "name": "Delhi Top 1",
+                "jurisdiction_state": "Delhi",
+                "jurisdiction_city": "Delhi",
+                "jurisdiction_subregion": "delhi_ncr",
                 "nearest_target_city": "Delhi",
                 "nearest_subregion": "delhi_ncr",
                 "quality_score": 99.0,
@@ -239,6 +249,9 @@ def test_recommend_stations_balances_subregions() -> None:
                 **base,
                 "location_id": 2,
                 "name": "Delhi Top 2",
+                "jurisdiction_state": "Delhi",
+                "jurisdiction_city": "Delhi",
+                "jurisdiction_subregion": "delhi_ncr",
                 "nearest_target_city": "Delhi",
                 "nearest_subregion": "delhi_ncr",
                 "quality_score": 98.0,
@@ -249,6 +262,9 @@ def test_recommend_stations_balances_subregions() -> None:
                 **base,
                 "location_id": 3,
                 "name": "Ambala North",
+                "jurisdiction_state": "Haryana",
+                "jurisdiction_city": "Ambala",
+                "jurisdiction_subregion": "north_haryana",
                 "nearest_target_city": "Ambala",
                 "nearest_subregion": "north_haryana",
                 "quality_score": 90.0,
@@ -259,6 +275,9 @@ def test_recommend_stations_balances_subregions() -> None:
                 **base,
                 "location_id": 4,
                 "name": "Chandigarh Tricity",
+                "jurisdiction_state": "Chandigarh",
+                "jurisdiction_city": "Chandigarh",
+                "jurisdiction_subregion": "chandigarh_tricity",
                 "nearest_target_city": "Chandigarh",
                 "nearest_subregion": "chandigarh_tricity",
                 "quality_score": 89.0,
@@ -269,6 +288,9 @@ def test_recommend_stations_balances_subregions() -> None:
                 **base,
                 "location_id": 5,
                 "name": "Hisar West",
+                "jurisdiction_state": "Haryana",
+                "jurisdiction_city": "Hisar",
+                "jurisdiction_subregion": "central_west_haryana",
                 "nearest_target_city": "Hisar",
                 "nearest_subregion": "central_west_haryana",
                 "quality_score": 88.0,
@@ -279,6 +301,9 @@ def test_recommend_stations_balances_subregions() -> None:
                 **base,
                 "location_id": 6,
                 "name": "Gurugram NCR",
+                "jurisdiction_state": "Haryana",
+                "jurisdiction_city": "Gurugram",
+                "jurisdiction_subregion": "haryana_ncr",
                 "nearest_target_city": "Gurugram",
                 "nearest_subregion": "haryana_ncr",
                 "quality_score": 91.0,
@@ -286,7 +311,7 @@ def test_recommend_stations_balances_subregions() -> None:
         ),
     ]
     recommended, _ = recommend_stations(audited, cfg)
-    subregions = {s.nearest_subregion for s in recommended}
+    subregions = {s.jurisdiction_subregion for s in recommended}
     assert subregions == {
         "delhi_ncr",
         "north_haryana",
@@ -406,6 +431,7 @@ def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
         "longitude": 77.0,
         "owner_name": "HSPCB",
         "provider_name": "CPCB",
+        "provider_reliability_tier": "reference",
         "primary_pm25_sensor_id": 1,
         "available_pollutants": ["pm25", "pm10"],
         "actual_first_utc": datetime(2025, 2, 19, tzinfo=UTC),
@@ -443,6 +469,9 @@ def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
                 **base,
                 "location_id": 8118,
                 "name": "Strict AirNow",
+                "jurisdiction_state": "Delhi",
+                "jurisdiction_city": "Delhi",
+                "jurisdiction_subregion": "delhi_ncr",
                 "nearest_target_city": "Delhi",
                 "nearest_subregion": "delhi_ncr",
                 "span_years": 2.95,
@@ -455,6 +484,9 @@ def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
                 **base,
                 "location_id": 233415,
                 "name": "Sector 22 Chandigarh",
+                "jurisdiction_state": "Chandigarh",
+                "jurisdiction_city": "Chandigarh",
+                "jurisdiction_subregion": "chandigarh_tricity",
                 "nearest_target_city": "Chandigarh",
                 "nearest_subregion": "chandigarh_tricity",
                 "quality_score": 94.0,
@@ -465,6 +497,9 @@ def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
                 **base,
                 "location_id": 10910,
                 "name": "Karnal Sector-12",
+                "jurisdiction_state": "Haryana",
+                "jurisdiction_city": "Karnal",
+                "jurisdiction_subregion": "north_haryana",
                 "nearest_target_city": "Karnal",
                 "nearest_subregion": "north_haryana",
                 "span_years": 1.2,
@@ -476,6 +511,9 @@ def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
                 **base,
                 "location_id": 6952,
                 "name": "Sirsa F-Block",
+                "jurisdiction_state": "Haryana",
+                "jurisdiction_city": "Sirsa",
+                "jurisdiction_subregion": "central_west_haryana",
                 "nearest_target_city": "Sirsa",
                 "nearest_subregion": "central_west_haryana",
                 "span_years": 1.2,
@@ -486,8 +524,8 @@ def test_recommend_stations_includes_tier2_when_fewer_strict_qualify() -> None:
     recommended, _ = recommend_stations(audited, cfg)
     assert len(recommended) == 4
     assert recommended[0].location_id == 8118
-    assert recommended[0].recommendation_reason.startswith("[Tier 1 >=2y]")
-    assert all(st.recommendation_reason.startswith("[Tier 2") for st in recommended[1:])
+    assert recommended[0].recommendation_reason.startswith("[Tier 1 Ref >=2y]")
+    assert all(st.recommendation_reason.startswith("[Tier 2 Ref") for st in recommended[1:])
 
 
 def test_http_408_exhaustion_bounded_backoff_and_jitter(tmp_path: Path) -> None:
@@ -806,9 +844,244 @@ def test_discovery_continues_after_sensor_408_and_distinguishes_failures(tmp_pat
     assert json_out.exists()
     md_text = md_out.read_text(encoding="utf-8")
     assert "## Failed Sensor Audits" in md_text
-    assert "| 6958 | Sector-18, Panipat - HSPCB | Panipat | 14248667 | 408 | 2 |" in md_text
+    assert (
+        "| 6958 | Sector-18, Panipat - HSPCB | Panipat (Haryana) | 14248667 | 0/1 | 408 | 2 |"
+        in md_text
+    )
     assert "900011 (Zero Obs Active Station, Panipat)" in md_text
     assert (
         "6958 (Sector-18, Panipat - HSPCB"
         not in md_text.split("## Failed Sensor Audits")[1].split("## Inactive")[1]
     )
+
+
+def test_jurisdiction_classification_and_stale_exclusion() -> None:
+    cfg = load_config()
+    sonipat_target = next(c for c in cfg.regions.cities if c.name == "Sonipat")
+    faridabad_target = next(c for c in cfg.regions.cities if c.name == "Faridabad")
+    gurugram_target = next(c for c in cfg.regions.cities if c.name == "Gurugram")
+
+    # Delhi DPCC station closest to Sonipat center must remain Delhi, not Haryana!
+    narela = OpenAQLocation.model_validate(
+        {
+            "id": 10485,
+            "name": "Narela, Delhi - DPCC",
+            "owner": {"name": "Delhi Pollution Control Committee"},
+            "provider": {"name": "CPCB"},
+            "coordinates": {"latitude": 28.8228, "longitude": 77.1020},
+            "sensors": [],
+        }
+    )
+    assert classify_station_jurisdiction(narela, sonipat_target) == (
+        "Delhi",
+        "Delhi",
+        "delhi_ncr",
+        "reference",
+    )
+
+    karni = OpenAQLocation.model_validate(
+        {
+            "id": 6934,
+            "name": "Dr. Karni Singh Shooting Range, Delhi - DPCC",
+            "owner": {"name": "Delhi Pollution Control Committee"},
+            "provider": {"name": "CPCB"},
+            "coordinates": {"latitude": 28.4986, "longitude": 77.2648},
+            "sensors": [],
+        }
+    )
+    assert classify_station_jurisdiction(karni, faridabad_target) == (
+        "Delhi",
+        "Delhi",
+        "delhi_ncr",
+        "reference",
+    )
+
+    gwal_pahari = OpenAQLocation.model_validate(
+        {
+            "id": 10921,
+            "name": "NISE Gwal Pahari, Gurugram - IMD",
+            "owner": {"name": "India Meteorological Department"},
+            "provider": {"name": "CPCB"},
+            "coordinates": {"latitude": 28.4227, "longitude": 77.1489},
+            "sensors": [],
+        }
+    )
+    assert classify_station_jurisdiction(gwal_pahari, gurugram_target) == (
+        "Haryana",
+        "Gurugram",
+        "haryana_ncr",
+        "reference",
+    )
+
+    # Stale metadata stations must not consume audit slots ahead of active Gurugram stations.
+    ref_utc = datetime(2026, 12, 16, 15, 0, tzinfo=UTC)
+    stale_cand = StationCandidate(
+        location_id=10905,
+        name="Stale Kaithal",
+        locality=None,
+        latitude=29.8,
+        longitude=76.4,
+        is_mobile=False,
+        is_monitor=True,
+        owner_name="Unknown",
+        provider_name="caaqm",
+        provider_reliability_tier="legacy",
+        jurisdiction_state="Haryana",
+        jurisdiction_city="Kaithal",
+        jurisdiction_subregion="north_haryana",
+        available_pollutants=["pm25"],
+        pm25_sensor_ids=[1],
+        primary_pm25_sensor_id=1,
+        nearest_target_city="Kaithal",
+        nearest_subregion="north_haryana",
+        nearest_distance_km=1.0,
+        covered_target_cities=["Kaithal"],
+        metadata_first_utc=datetime(2019, 1, 1, tzinfo=UTC),
+        metadata_last_utc=datetime(2022, 10, 31, tzinfo=UTC),
+        metadata_span_days=1399.0,
+    )
+    active_ggn = StationCandidate(
+        location_id=10921,
+        name="NISE Gwal Pahari, Gurugram - IMD",
+        locality=None,
+        latitude=28.4227,
+        longitude=77.1489,
+        is_mobile=False,
+        is_monitor=True,
+        owner_name="India Meteorological Department",
+        provider_name="CPCB",
+        provider_reliability_tier="reference",
+        jurisdiction_state="Haryana",
+        jurisdiction_city="Gurugram",
+        jurisdiction_subregion="haryana_ncr",
+        available_pollutants=["pm25", "no2"],
+        pm25_sensor_ids=[12235707],
+        primary_pm25_sensor_id=12235707,
+        nearest_target_city="Gurugram",
+        nearest_subregion="haryana_ncr",
+        nearest_distance_km=12.6,
+        covered_target_cities=["Gurugram"],
+        metadata_first_utc=datetime(2018, 11, 16, tzinfo=UTC),
+        metadata_last_utc=datetime(2026, 12, 16, tzinfo=UTC),
+        metadata_span_days=2952.0,
+    )
+    selected = select_candidates_for_audit([stale_cand, active_ggn], cfg, reference_utc=ref_utc)
+    assert [c.location_id for c in selected] == [10921]
+
+
+def test_chunked_hours_90d_windows_dedup_and_resume(tmp_path: Path) -> None:
+    cfg = load_config()
+    openaq_cfg = cfg.apis.openaq.model_copy(update={"max_retries": 1})
+    start = datetime(2025, 1, 1, 0, 0, tzinfo=UTC)
+    end = datetime(2025, 7, 20, 0, 0, tzinfo=UTC)  # 200 days -> 3 chunks (90 + 90 + 20)
+    boundary_ts = datetime(2025, 4, 1, 0, 0, tzinfo=UTC)  # exact boundary between chunk 1 & 2
+
+    def _rec(ts_end: datetime, val: float) -> dict[str, Any]:
+        return {
+            "value": val,
+            "period": {
+                "datetimeFrom": {
+                    "utc": (ts_end - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+                },
+                "datetimeTo": {"utc": ts_end.isoformat().replace("+00:00", "Z")},
+            },
+        }
+
+    calls_run1: list[tuple[str, str]] = []
+
+    def _run1(request: httpx.Request) -> httpx.Response:
+        f_iso = request.url.params["datetime_from"]
+        t_iso = request.url.params["datetime_to"]
+        calls_run1.append((f_iso, t_iso))
+        if f_iso.startswith("2025-01-01"):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        _rec(datetime(2025, 1, 1, 1, 30, tzinfo=UTC), 50.0),
+                        _rec(boundary_ts, 60.0),
+                    ]
+                },
+            )
+        if f_iso.startswith("2025-04-01"):
+            # Fails on chunk 2 with 408
+            return httpx.Response(408, json={"detail": "timeout"})
+        return httpx.Response(
+            200,
+            json={"results": [_rec(datetime(2025, 7, 10, 2, 30, tzinfo=UTC), 70.0)]},
+        )
+
+    cache_dir = tmp_path / "cache"
+    c1_http = httpx.Client(
+        base_url="https://api.openaq.org/v3",
+        transport=httpx.MockTransport(_run1),
+    )
+    with OpenAQDiscoveryClient(
+        api_key=SecretStr("key"),
+        config=openaq_cfg,
+        cache_dir=cache_dir,
+        http_client=c1_http,
+        sleep_fn=lambda _s: None,
+        min_request_interval_seconds=0.0,
+    ) as c1:
+        res1 = c1.fetch_sensor_hours_chunked(
+            999,
+            datetime_from=start,
+            datetime_to=end,
+            chunk_days=90,
+            max_failed_chunks=2,
+        )
+
+    assert res1.total_chunks == 3
+    assert res1.completed_chunks == 2
+    assert len(res1.failed_chunks) == 1
+    assert res1.failed_chunks[0].error_code == 408
+    # Chunk 1 and chunk 3 cached on disk; chunk 2 not cached.
+    assert len(list(cache_dir.glob("sensors_999_hours_*.json"))) == 2
+
+    # Run 2: chunks 1 and 3 must come from cache (0 HTTP calls), chunk 2 recovers and includes
+    # boundary_ts duplicate which must be deduplicated cleanly across chunks.
+    calls_run2: list[tuple[str, str]] = []
+
+    def _run2(request: httpx.Request) -> httpx.Response:
+        f_iso = request.url.params["datetime_from"]
+        t_iso = request.url.params["datetime_to"]
+        calls_run2.append((f_iso, t_iso))
+        if f_iso.startswith("2025-04-01"):
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        _rec(boundary_ts, 60.0),  # boundary overlap with chunk 1
+                        _rec(datetime(2025, 5, 1, 3, 30, tzinfo=UTC), 65.0),
+                    ]
+                },
+            )
+        return httpx.Response(500)
+
+    c2_http = httpx.Client(
+        base_url="https://api.openaq.org/v3",
+        transport=httpx.MockTransport(_run2),
+    )
+    with OpenAQDiscoveryClient(
+        api_key=SecretStr("key"),
+        config=openaq_cfg,
+        cache_dir=cache_dir,
+        http_client=c2_http,
+        sleep_fn=lambda _s: None,
+        min_request_interval_seconds=0.0,
+    ) as c2:
+        res2 = c2.fetch_sensor_hours_chunked(
+            999,
+            datetime_from=start,
+            datetime_to=end,
+            chunk_days=90,
+            max_failed_chunks=2,
+        )
+
+    assert len(calls_run2) == 1
+    assert calls_run2[0][0].startswith("2025-04-01")
+    assert res2.completed_chunks == 3
+    assert res2.failed_chunks == []
+    # Exact 4 unique records (boundary overlap deduplicated)
+    assert len(res2.records) == 4

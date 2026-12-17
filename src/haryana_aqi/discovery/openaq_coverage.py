@@ -1,4 +1,4 @@
-"""OpenAQ API v3 station discovery, hourly coverage audit, and station recommendation."""
+"""OpenAQ API v3 station discovery, chunked hourly audit, and station recommendation."""
 
 from __future__ import annotations
 
@@ -12,18 +12,74 @@ from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from typing import Any, cast
-from zoneinfo import ZoneInfo
+from typing import Any, Literal, cast
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from haryana_aqi.config import AppConfig, CityTarget, OpenAQConfig
+from haryana_aqi.progress import NullProgressReporter, ProgressReporter
+from haryana_aqi.timestamps import (
+    ensure_utc,
+    format_ist,
+    normalize_hourly_records,
+    parse_period_end_utc,
+)
 
 logger = logging.getLogger("haryana_aqi.discovery")
 
 _EARTH_RADIUS_KM = 6371.0088
 _RETRYABLE_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+
+ProviderTier = Literal["reference", "low_cost_research", "legacy"]
+
+_HARYANA_CITY_SUBREGION: dict[str, str] = {
+    "ambala": "north_haryana",
+    "panchkula": "chandigarh_tricity",
+    "yamunanagar": "north_haryana",
+    "yamuna nagar": "north_haryana",
+    "kurukshetra": "north_haryana",
+    "kaithal": "north_haryana",
+    "karnal": "north_haryana",
+    "jind": "central_west_haryana",
+    "hisar": "central_west_haryana",
+    "sirsa": "central_west_haryana",
+    "panipat": "central_west_haryana",
+    "rohtak": "central_west_haryana",
+    "sonipat": "haryana_ncr",
+    "murthal": "haryana_ncr",
+    "gurugram": "haryana_ncr",
+    "ggn": "haryana_ncr",
+    "manesar": "haryana_ncr",
+    "panchgaon": "haryana_ncr",
+    "gwal pahari": "haryana_ncr",
+    "faridabad": "haryana_ncr",
+    "ballabgarh": "haryana_ncr",
+}
+
+_HARYANA_CANONICAL_CITY: dict[str, str] = {
+    "ambala": "Ambala",
+    "panchkula": "Panchkula",
+    "yamunanagar": "Yamunanagar",
+    "yamuna nagar": "Yamunanagar",
+    "kurukshetra": "Kurukshetra",
+    "kaithal": "Kaithal",
+    "karnal": "Karnal",
+    "jind": "Jind",
+    "hisar": "Hisar",
+    "sirsa": "Sirsa",
+    "panipat": "Panipat",
+    "rohtak": "Rohtak",
+    "sonipat": "Sonipat",
+    "murthal": "Sonipat",
+    "gurugram": "Gurugram",
+    "ggn": "Gurugram",
+    "manesar": "Gurugram",
+    "panchgaon": "Gurugram",
+    "gwal pahari": "Gurugram",
+    "faridabad": "Faridabad",
+    "ballabgarh": "Faridabad",
+}
 
 
 class OpenAQAuthError(RuntimeError):
@@ -138,26 +194,44 @@ class OpenAQHourRecord(BaseModel):
     datetime_to: OpenAQDatetime | None = Field(default=None, alias="datetimeTo")
 
     def period_end_utc(self) -> datetime | None:
-        """Return canonical period-ending UTC hour timestamp."""
-        dt: datetime | None = None
+        """Return exact period-ending UTC timestamp preserving minute precision (`:00` or `:30`)."""
+        dt_from: datetime | None = None
+        dt_to: datetime | None = None
         if self.datetime_to is not None:
-            dt = self.datetime_to.utc
+            dt_to = self.datetime_to.utc
         elif self.period is not None and self.period.datetime_to is not None:
-            dt = self.period.datetime_to.utc
-        elif self.datetime_from is not None:
-            dt = self.datetime_from.utc + timedelta(hours=1)
-        elif self.period is not None and self.period.datetime_from is not None:
-            dt = self.period.datetime_from.utc + timedelta(hours=1)
+            dt_to = self.period.datetime_to.utc
 
-        if dt is None:
-            return None
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=UTC)
-        return dt.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        if self.datetime_from is not None:
+            dt_from = self.datetime_from.utc
+        elif self.period is not None and self.period.datetime_from is not None:
+            dt_from = self.period.datetime_from.utc
+
+        return parse_period_end_utc(dt_from, dt_to)
+
+
+class FailedChunkDetail(BaseModel):
+    """Details of one failed 90-day hourly query window."""
+
+    sensor_id: int
+    chunk_start_utc: datetime
+    chunk_end_utc: datetime
+    error_code: int | None
+    retry_count: int
+    error_message: str
+
+
+class ChunkedHoursResult(BaseModel):
+    """Result of chunked `/sensors/{id}/hours` retrieval across 90-day windows."""
+
+    records: list[OpenAQHourRecord]
+    total_chunks: int
+    completed_chunks: int
+    failed_chunks: list[FailedChunkDetail] = Field(default_factory=list[FailedChunkDetail])
 
 
 class StationCandidate(BaseModel):
-    """Deduplicated OpenAQ location matched against target cities."""
+    """Deduplicated OpenAQ location with both proximity and administrative jurisdiction."""
 
     location_id: int
     name: str
@@ -168,6 +242,10 @@ class StationCandidate(BaseModel):
     is_monitor: bool | None
     owner_name: str
     provider_name: str
+    provider_reliability_tier: ProviderTier
+    jurisdiction_state: str
+    jurisdiction_city: str
+    jurisdiction_subregion: str
     available_pollutants: list[str]
     pm25_sensor_ids: list[int]
     primary_pm25_sensor_id: int
@@ -181,10 +259,14 @@ class StationCandidate(BaseModel):
 
 
 class StationAuditMetrics(BaseModel):
-    """Measured hourly coverage, outages, and data-quality metrics for one station."""
+    """Measured hourly coverage, outages, timestamp alignment, and quality metrics."""
 
     location_id: int
     name: str
+    jurisdiction_state: str
+    jurisdiction_city: str
+    jurisdiction_subregion: str
+    provider_reliability_tier: ProviderTier
     nearest_target_city: str
     nearest_subregion: str
     nearest_distance_km: float
@@ -195,6 +277,14 @@ class StationAuditMetrics(BaseModel):
     provider_name: str
     primary_pm25_sensor_id: int
     available_pollutants: list[str]
+    canonical_minute_utc: int = 30
+    raw_records_count: int = 0
+    raw_first_utc: datetime | None = None
+    raw_last_utc: datetime | None = None
+    duplicate_timestamp_count: int = 0
+    duplicate_value_conflict_count: int = 0
+    offset_collision_count: int = 0
+    offset_records_excluded_count: int = 0
     actual_first_utc: datetime | None
     actual_last_utc: datetime | None
     actual_first_ist: str | None
@@ -228,22 +318,27 @@ class StationAuditMetrics(BaseModel):
 
 
 class FailedSensorAudit(BaseModel):
-    """Recorded failure details when a sensor audit fails after exhausting retries."""
+    """Recorded failure details when a sensor audit fails on one or more chunks."""
 
     location_id: int
     station_name: str
+    jurisdiction_city: str
+    jurisdiction_state: str
     nearest_target_city: str
     nearest_subregion: str
     sensor_id: int
     error_code: int | None
     retry_count: int
+    successful_chunks: int = 0
+    total_chunks: int = 0
+    failed_chunks: list[FailedChunkDetail] = Field(default_factory=list[FailedChunkDetail])
     error_message: str
     failed_at_utc: datetime
     failed_at_ist: str
 
 
 class CityCoverageAudit(BaseModel):
-    """Discovery summary per configured target city."""
+    """Discovery summary per configured target city (by proximity radius and jurisdiction)."""
 
     city: str
     state: str
@@ -264,6 +359,8 @@ class CoverageReportResult(BaseModel):
     target_cities_count: int
     discovered_pm25_stations_count: int
     audited_stations_count: int
+    audited_with_data_count: int = 0
+    audited_zero_obs_count: int = 0
     failed_audits_count: int = 0
     strict_qualifying_count: int
     city_summaries: list[CityCoverageAudit]
@@ -299,13 +396,6 @@ def _percentile(sorted_values: Sequence[float], pct: float) -> float:
     return float(sorted_values[lower]) * (1.0 - weight) + float(sorted_values[upper]) * weight
 
 
-def _format_ist(dt_utc: datetime | None, tz_name: str = "Asia/Kolkata") -> str | None:
-    if dt_utc is None:
-        return None
-    aware_utc = dt_utc.replace(tzinfo=UTC) if dt_utc.tzinfo is None else dt_utc.astimezone(UTC)
-    return aware_utc.astimezone(ZoneInfo(tz_name)).strftime("%Y-%m-%d %H:%M IST")
-
-
 def _parse_int_header(headers: httpx.Headers, key: str) -> int | None:
     raw = headers.get(key)
     if raw is None:
@@ -331,8 +421,82 @@ def _parse_retry_after_seconds(headers: httpx.Headers) -> float | None:
         dt = parsedate_to_datetime(stripped)
     except TypeError, ValueError:
         return None
-    aware = dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
+    aware = ensure_utc(dt)
     return max((aware - datetime.now(UTC)).total_seconds(), 0.5)
+
+
+def classify_station_jurisdiction(
+    loc: OpenAQLocation,
+    nearest_city: CityTarget,
+) -> tuple[str, str, str, ProviderTier]:
+    """Classify (state, city, subregion, provider_tier) from owner/provider/name metadata.
+
+    Never relies solely on nearest city-center distance when explicit agency or municipal
+    markers exist (e.g., DPCC stations near Sonipat/Faridabad/Gurugram borders stay Delhi).
+    """
+    owner = (loc.owner.name if loc.owner else "").strip().lower()
+    provider = (loc.provider.name if loc.provider else "").strip().lower()
+    name = loc.name.lower()
+    locality = (loc.locality or "").lower()
+    combined = f"{name} {locality} {owner}"
+
+    if provider in {"caaqm", "stateair newdelhi"}:
+        tier: ProviderTier = "legacy"
+    elif provider in {"cpcb", "airnow"}:
+        tier = "reference"
+    else:
+        tier = "low_cost_research"
+
+    # 1. Explicit state pollution control board / municipal agency rules
+    if "delhi pollution control committee" in owner or "- dpcc" in name:
+        return ("Delhi", "Delhi", "delhi_ncr", tier)
+    if "chandigarh pollution control committee" in owner or "- cpcc" in name:
+        return ("Chandigarh", "Chandigarh", "chandigarh_tricity", tier)
+    if "h.p. state pollution control board" in owner or "- hppcb" in name or "baddi" in name:
+        return ("Himachal Pradesh", "Baddi", "chandigarh_tricity", tier)
+    if "uttar pradesh pollution control board" in owner or "- uppcb" in name:
+        if "ghaziabad" in name or "modinagar" in name or "loni" in name:
+            return ("Uttar Pradesh", "Ghaziabad", "delhi_ncr", tier)
+        if "baghpat" in name:
+            return ("Uttar Pradesh", "Baghpat", "delhi_ncr", tier)
+        return ("Uttar Pradesh", "Noida", "delhi_ncr", tier)
+
+    # 2. Explicit Haryana agency or Haryana city/locality markers
+    if "haryana state pollution control board" in owner or "- hspcb" in name:
+        for token, canonical in _HARYANA_CANONICAL_CITY.items():
+            if token in combined:
+                return ("Haryana", canonical, _HARYANA_CITY_SUBREGION[token], tier)
+        return ("Haryana", nearest_city.name, nearest_city.subregion, tier)
+
+    # Known Haryana IMD / IITM / Clarity / AirGradient locations near Gurugram
+    for token, canonical in _HARYANA_CANONICAL_CITY.items():
+        if token in combined:
+            return ("Haryana", canonical, _HARYANA_CITY_SUBREGION[token], tier)
+
+    if loc.id == 3024966:  # Clarity NASA GSFC Rutgers Calib. N8 at Panchgaon, Gurugram
+        return ("Haryana", "Gurugram", "haryana_ncr", tier)
+
+    # 3. Explicit UP city markers (e.g. IMD Sector-62 Noida or AirGradient Noida/Ghaziabad)
+    if "ghaziabad" in combined or "vasundhara" in combined or "loni" in combined:
+        return ("Uttar Pradesh", "Ghaziabad", "delhi_ncr", tier)
+    if "noida" in combined:
+        return ("Uttar Pradesh", "Noida", "delhi_ncr", tier)
+    if "chandigarh" in combined:
+        return ("Chandigarh", "Chandigarh", "chandigarh_tricity", tier)
+
+    # 4. Explicit Delhi markers (IMD, IITM, AirNow, AirGradient in Delhi)
+    if (
+        "delhi" in combined
+        or "igi airport" in combined
+        or "civil lines" in combined
+        or "vasant kunj" in combined
+        or "anand lok" in combined
+        or "gk1" in combined
+        or "air check" in name
+    ):
+        return ("Delhi", "Delhi", "delhi_ncr", tier)
+
+    return (nearest_city.state, nearest_city.name, nearest_city.subregion, tier)
 
 
 class OpenAQDiscoveryClient:
@@ -587,22 +751,22 @@ class OpenAQDiscoveryClient:
 
         return locations
 
-    def fetch_sensor_hours(
+    def _fetch_single_hours_window(
         self,
         sensor_id: int,
         *,
-        datetime_from: datetime,
-        datetime_to: datetime,
-        max_pages: int = 30,
+        window_start_utc: datetime,
+        window_end_utc: datetime,
+        max_pages: int,
     ) -> list[OpenAQHourRecord]:
-        """Fetch precomputed hourly averages for a sensor across UTC date bounds."""
+        """Fetch all pages within a single date window, avoiding duplicate page loops."""
         limit = self._config.max_limit
         page = 1
         records: list[OpenAQHourRecord] = []
-        seen_hours: set[datetime] = set()
+        seen_in_window: set[datetime] = set()
 
-        from_iso = datetime_from.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-        to_iso = datetime_to.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        from_iso = ensure_utc(window_start_utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        to_iso = ensure_utc(window_end_utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         while page <= max_pages:
             params: dict[str, Any] = {
@@ -617,20 +781,128 @@ class OpenAQDiscoveryClient:
                 break
 
             items = cast(list[object], raw_results)
-            new_in_page = 0
+            new_timestamps_in_page = 0
             for item in items:
                 parsed = OpenAQHourRecord.model_validate(item)
+                records.append(parsed)
                 ts = parsed.period_end_utc()
-                if ts is not None and ts not in seen_hours:
-                    seen_hours.add(ts)
-                    records.append(parsed)
-                    new_in_page += 1
+                if ts is not None and ts not in seen_in_window:
+                    seen_in_window.add(ts)
+                    new_timestamps_in_page += 1
 
-            if len(items) < limit or new_in_page == 0:
+            if len(items) < limit or new_timestamps_in_page == 0:
                 break
             page += 1
 
         return records
+
+    def fetch_sensor_hours_chunked(
+        self,
+        sensor_id: int,
+        *,
+        datetime_from: datetime,
+        datetime_to: datetime,
+        chunk_days: int = 90,
+        max_pages_per_chunk: int = 10,
+        max_failed_chunks: int = 3,
+    ) -> ChunkedHoursResult:
+        """Fetch sensor hourly averages split into `chunk_days` windows to avoid 408 timeouts."""
+        start_utc = ensure_utc(datetime_from)
+        end_utc = ensure_utc(datetime_to)
+        if end_utc <= start_utc:
+            return ChunkedHoursResult(records=[], total_chunks=0, completed_chunks=0)
+
+        windows: list[tuple[datetime, datetime]] = []
+        cursor = start_utc
+        step = timedelta(days=chunk_days)
+        while cursor < end_utc:
+            nxt = min(cursor + step, end_utc)
+            windows.append((cursor, nxt))
+            cursor = nxt
+
+        merged_records: list[OpenAQHourRecord] = []
+        seen_boundary_keys: set[tuple[datetime, float | None]] = set()
+        failed_chunks: list[FailedChunkDetail] = []
+        completed_chunks = 0
+
+        for w_start, w_end in windows:
+            try:
+                chunk_recs = self._fetch_single_hours_window(
+                    sensor_id,
+                    window_start_utc=w_start,
+                    window_end_utc=w_end,
+                    max_pages=max_pages_per_chunk,
+                )
+            except OpenAQRequestError as exc:
+                failed_chunks.append(
+                    FailedChunkDetail(
+                        sensor_id=sensor_id,
+                        chunk_start_utc=w_start,
+                        chunk_end_utc=w_end,
+                        error_code=exc.status_code,
+                        retry_count=exc.retry_count,
+                        error_message=str(exc),
+                    )
+                )
+                logger.warning(
+                    "Sensor %d chunk %s..%s failed [code=%s, retries=%d]: %s",
+                    sensor_id,
+                    w_start.strftime("%Y-%m-%d"),
+                    w_end.strftime("%Y-%m-%d"),
+                    exc.status_code,
+                    exc.retry_count,
+                    exc,
+                )
+                if len(failed_chunks) >= max_failed_chunks:
+                    break
+                continue
+
+            completed_chunks += 1
+            for rec in chunk_recs:
+                ts = rec.period_end_utc()
+                # Deduplicate cross-chunk boundary records if an inclusive API edge returns
+                # the exact boundary timestamp from the prior chunk.
+                if ts is not None and ts in (w_start, w_end):
+                    key = (ts, rec.value)
+                    if key in seen_boundary_keys:
+                        continue
+                    seen_boundary_keys.add(key)
+                merged_records.append(rec)
+
+        return ChunkedHoursResult(
+            records=merged_records,
+            total_chunks=len(windows),
+            completed_chunks=completed_chunks,
+            failed_chunks=failed_chunks,
+        )
+
+    def fetch_sensor_hours(
+        self,
+        sensor_id: int,
+        *,
+        datetime_from: datetime,
+        datetime_to: datetime,
+        max_pages: int = 30,
+        chunk_days: int = 90,
+    ) -> list[OpenAQHourRecord]:
+        """Fetch hourly averages across date bounds; raise if any chunk fails."""
+        result = self.fetch_sensor_hours_chunked(
+            sensor_id,
+            datetime_from=datetime_from,
+            datetime_to=datetime_to,
+            chunk_days=chunk_days,
+            max_pages_per_chunk=max_pages,
+            max_failed_chunks=1,
+        )
+        if result.failed_chunks:
+            first_fail = result.failed_chunks[0]
+            raise OpenAQRequestError(
+                first_fail.error_message,
+                status_code=first_fail.error_code,
+                retry_count=first_fail.retry_count,
+                endpoint=f"/sensors/{sensor_id}/hours",
+            )
+        return result.records
 
 
 def build_station_candidates(
@@ -639,7 +911,7 @@ def build_station_candidates(
     *,
     pm25_parameter_id: int = 2,
 ) -> list[StationCandidate]:
-    """Deduplicate discovered locations and attach nearest/covered city metadata."""
+    """Deduplicate discovered locations and attach proximity plus jurisdiction metadata."""
     by_id: dict[int, OpenAQLocation] = {}
     for locs in city_locations.values():
         for loc in locs:
@@ -674,8 +946,10 @@ def build_station_candidates(
             city.name for dist_km, city in distances if dist_km <= (city.search_radius_m / 1000.0)
         ]
 
-        first_utc = loc.datetime_first.utc.astimezone(UTC) if loc.datetime_first else None
-        last_utc = loc.datetime_last.utc.astimezone(UTC) if loc.datetime_last else None
+        jur_state, jur_city, jur_subregion, tier = classify_station_jurisdiction(loc, nearest_city)
+
+        first_utc = ensure_utc(loc.datetime_first.utc) if loc.datetime_first else None
+        last_utc = ensure_utc(loc.datetime_last.utc) if loc.datetime_last else None
         span_days = (
             max((last_utc - first_utc).total_seconds() / 86400.0, 0.0)
             if first_utc is not None and last_utc is not None
@@ -693,6 +967,10 @@ def build_station_candidates(
                 is_monitor=loc.is_monitor,
                 owner_name=loc.owner.name if loc.owner else "unknown",
                 provider_name=loc.provider.name if loc.provider else "unknown",
+                provider_reliability_tier=tier,
+                jurisdiction_state=jur_state,
+                jurisdiction_city=jur_city,
+                jurisdiction_subregion=jur_subregion,
                 available_pollutants=pollutants,
                 pm25_sensor_ids=sorted(pm25_ids),
                 primary_pm25_sensor_id=sorted(pm25_ids)[0],
@@ -716,26 +994,42 @@ def select_candidates_for_audit(
     *,
     reference_utc: datetime,
 ) -> list[StationCandidate]:
-    """Select a geographically balanced subset of stationary candidates for hourly audit."""
+    """Select active, jurisdiction-balanced stationary candidates for hourly audit.
+
+    Excludes stale metadata-only stations from consuming the audit budget when
+    `exclude_stale_from_audit` is enabled.
+    """
     disc_cfg = config.coverage_discovery
+
+    def _is_active(cand: StationCandidate) -> bool:
+        return (
+            cand.metadata_last_utc is not None
+            and (reference_utc - cand.metadata_last_utc).days <= disc_cfg.stale_metadata_days
+        )
+
     eligible = [
         c
         for c in candidates
-        if not c.is_mobile and c.metadata_span_days >= disc_cfg.min_metadata_span_days
+        if not c.is_mobile
+        and c.metadata_span_days >= disc_cfg.min_metadata_span_days
+        and (not disc_cfg.exclude_stale_from_audit or _is_active(c))
     ]
+    if not eligible:
+        eligible = [
+            c
+            for c in candidates
+            if not c.is_mobile and (not disc_cfg.exclude_stale_from_audit or _is_active(c))
+        ]
     if not eligible:
         eligible = [c for c in candidates if not c.is_mobile]
 
-    def _rank_key(cand: StationCandidate) -> tuple[int, int, float, int, float]:
-        is_recent = (
-            1
-            if cand.metadata_last_utc is not None
-            and (reference_utc - cand.metadata_last_utc).days <= 45
-            else 0
-        )
-        is_local = 1 if cand.nearest_distance_km <= 15.0 else 0
+    def _rank_key(cand: StationCandidate) -> tuple[int, int, int, float, int, float]:
+        is_ref = 1 if cand.provider_reliability_tier == "reference" else 0
+        is_active = 1 if _is_active(cand) else 0
+        is_local = 1 if cand.nearest_distance_km <= 20.0 else 0
         return (
-            is_recent,
+            is_active,
+            is_ref,
             is_local,
             min(cand.metadata_span_days, 2500.0),
             len(cand.available_pollutants),
@@ -744,32 +1038,42 @@ def select_candidates_for_audit(
 
     selected_ids: set[int] = set()
     selected: list[StationCandidate] = []
+    by_id = {c.location_id: c for c in eligible}
 
-    by_city: dict[str, list[StationCandidate]] = {}
+    # Pass 0: always include explicitly prioritized stations when present & eligible.
+    for pid in disc_cfg.priority_location_ids:
+        if len(selected) >= disc_cfg.max_stations_to_audit:
+            break
+        cand = by_id.get(pid)
+        if cand is not None and cand.location_id not in selected_ids:
+            selected_ids.add(cand.location_id)
+            selected.append(cand)
+
+    # Pass 1: group by jurisdiction_city (not raw nearest center) so border DPCC stations
+    # do not consume Gurugram/Faridabad/Sonipat Haryana slots.
+    by_jur_city: dict[str, list[StationCandidate]] = {}
     for cand in eligible:
-        by_city.setdefault(cand.nearest_target_city, []).append(cand)
+        by_jur_city.setdefault(cand.jurisdiction_city, []).append(cand)
 
-    # Pass 1: allocate up to `max_candidates_per_city` per city so smaller Haryana cities
-    # are audited alongside dense Delhi-NCR clusters.
     for city in config.regions.cities:
-        city_cands = sorted(by_city.get(city.name, []), key=_rank_key, reverse=True)
-        for cand in city_cands[: disc_cfg.max_candidates_per_city]:
+        city_cands = sorted(by_jur_city.get(city.name, []), key=_rank_key, reverse=True)
+        taken_for_city = sum(1 for c in selected if c.jurisdiction_city == city.name)
+        for cand in city_cands:
             if len(selected) >= disc_cfg.max_stations_to_audit:
+                break
+            if taken_for_city >= disc_cfg.max_candidates_per_city:
                 break
             if cand.location_id not in selected_ids:
                 selected_ids.add(cand.location_id)
                 selected.append(cand)
+                taken_for_city += 1
 
-    # Pass 2: ensure active non-CPCB multi-year benchmarks (e.g., AirNow, Clarity, AirGradient)
-    # are included for historical comparison alongside CPCB stations.
+    # Pass 2: include active multi-year non-CPCB benchmarks (`AirNow`, `Clarity`, `AirGradient`).
     non_cpcb_active = sorted(
         (
             c
             for c in eligible
-            if c.provider_name.lower() != "cpcb"
-            and c.metadata_last_utc is not None
-            and (reference_utc - c.metadata_last_utc).days <= 45
-            and c.metadata_span_days >= 700.0
+            if c.provider_name.lower() != "cpcb" and _is_active(c) and c.metadata_span_days >= 700.0
         ),
         key=_rank_key,
         reverse=True,
@@ -781,16 +1085,16 @@ def select_candidates_for_audit(
             selected_ids.add(cand.location_id)
             selected.append(cand)
 
-    # Pass 3: fill remaining audit budget while favoring underrepresented cities first.
+    # Pass 3: fill remaining audit budget favoring underrepresented jurisdiction cities first.
     city_counts: dict[str, int] = {}
     for cand in selected:
-        city_counts[cand.nearest_target_city] = city_counts.get(cand.nearest_target_city, 0) + 1
+        city_counts[cand.jurisdiction_city] = city_counts.get(cand.jurisdiction_city, 0) + 1
 
     if len(selected) < disc_cfg.max_stations_to_audit:
         remaining = [c for c in eligible if c.location_id not in selected_ids]
         remaining.sort(
             key=lambda c: (
-                -city_counts.get(c.nearest_target_city, 0),
+                -city_counts.get(c.jurisdiction_city, 0),
                 *_rank_key(c),
             ),
             reverse=True,
@@ -798,10 +1102,11 @@ def select_candidates_for_audit(
         for cand in remaining:
             if len(selected) >= disc_cfg.max_stations_to_audit:
                 break
-            if city_counts.get(cand.nearest_target_city, 0) >= 4:
+            cap = 8 if cand.jurisdiction_city == "Delhi" else 5
+            if city_counts.get(cand.jurisdiction_city, 0) >= cap:
                 continue
             selected_ids.add(cand.location_id)
-            city_counts[cand.nearest_target_city] = city_counts.get(cand.nearest_target_city, 0) + 1
+            city_counts[cand.jurisdiction_city] = city_counts.get(cand.jurisdiction_city, 0) + 1
             selected.append(cand)
 
     return selected
@@ -851,16 +1156,18 @@ def analyze_hourly_coverage(
     *,
     reference_utc: datetime,
 ) -> StationAuditMetrics:
-    """Compute completeness, monthly missingness, outage lengths, and quality flags."""
+    """Compute completeness, monthly missingness, outages, and timestamp collision metrics."""
     disc_cfg = config.coverage_discovery
     tz_name = config.project.display_timezone
 
-    values_by_hour: dict[datetime, float | None] = {}
+    timestamped_values: list[tuple[datetime, float | None]] = []
     for rec in records:
         ts = rec.period_end_utc()
-        if ts is None:
-            continue
-        values_by_hour[ts] = rec.value
+        if ts is not None:
+            timestamped_values.append((ts, rec.value))
+
+    normalized = normalize_hourly_records(timestamped_values, provider_name=candidate.provider_name)
+    values_by_hour = normalized.values_by_hour
 
     observed_timestamps = sorted(
         ts for ts, val in values_by_hour.items() if val is not None and math.isfinite(val)
@@ -869,6 +1176,10 @@ def analyze_hourly_coverage(
         return StationAuditMetrics(
             location_id=candidate.location_id,
             name=candidate.name,
+            jurisdiction_state=candidate.jurisdiction_state,
+            jurisdiction_city=candidate.jurisdiction_city,
+            jurisdiction_subregion=candidate.jurisdiction_subregion,
+            provider_reliability_tier=candidate.provider_reliability_tier,
             nearest_target_city=candidate.nearest_target_city,
             nearest_subregion=candidate.nearest_subregion,
             nearest_distance_km=candidate.nearest_distance_km,
@@ -879,6 +1190,14 @@ def analyze_hourly_coverage(
             provider_name=candidate.provider_name,
             primary_pm25_sensor_id=candidate.primary_pm25_sensor_id,
             available_pollutants=candidate.available_pollutants,
+            canonical_minute_utc=normalized.canonical_minute_utc,
+            raw_records_count=normalized.raw_records_count,
+            raw_first_utc=normalized.raw_first_utc,
+            raw_last_utc=normalized.raw_last_utc,
+            duplicate_timestamp_count=normalized.duplicate_timestamp_count,
+            duplicate_value_conflict_count=normalized.duplicate_value_conflict_count,
+            offset_collision_count=normalized.offset_collision_count,
+            offset_records_excluded_count=normalized.offset_records_excluded_count,
             actual_first_utc=None,
             actual_last_utc=None,
             actual_first_ist=None,
@@ -983,7 +1302,6 @@ def analyze_hourly_coverage(
 
     stubble_completeness: dict[str, float] = {}
     for season_key, total in sorted(stubble_totals.items()):
-        # Only count seasons with at least 20 days (~480h) inside the station's span.
         if total >= 480:
             pct = (stubble_observed.get(season_key, 0) / total) * 100.0
             stubble_completeness[season_key] = round(pct, 2)
@@ -1002,18 +1320,24 @@ def analyze_hourly_coverage(
         and usable_pct >= 65.0
     )
 
+    reliability_bonus = 6.0 if candidate.provider_reliability_tier == "reference" else -6.0
     quality_score = round(
         usable_pct
         - 0.5 * median_outage
         - 0.08 * min(max_outage, 250)
         + 2.5 * min(span_years, 3.0)
-        + 1.5 * min(len(candidate.available_pollutants), 6),
+        + 1.5 * min(len(candidate.available_pollutants), 6)
+        + reliability_bonus,
         2,
     )
 
     return StationAuditMetrics(
         location_id=candidate.location_id,
         name=candidate.name,
+        jurisdiction_state=candidate.jurisdiction_state,
+        jurisdiction_city=candidate.jurisdiction_city,
+        jurisdiction_subregion=candidate.jurisdiction_subregion,
+        provider_reliability_tier=candidate.provider_reliability_tier,
         nearest_target_city=candidate.nearest_target_city,
         nearest_subregion=candidate.nearest_subregion,
         nearest_distance_km=candidate.nearest_distance_km,
@@ -1024,10 +1348,18 @@ def analyze_hourly_coverage(
         provider_name=candidate.provider_name,
         primary_pm25_sensor_id=candidate.primary_pm25_sensor_id,
         available_pollutants=candidate.available_pollutants,
+        canonical_minute_utc=normalized.canonical_minute_utc,
+        raw_records_count=normalized.raw_records_count,
+        raw_first_utc=normalized.raw_first_utc,
+        raw_last_utc=normalized.raw_last_utc,
+        duplicate_timestamp_count=normalized.duplicate_timestamp_count,
+        duplicate_value_conflict_count=normalized.duplicate_value_conflict_count,
+        offset_collision_count=normalized.offset_collision_count,
+        offset_records_excluded_count=normalized.offset_records_excluded_count,
         actual_first_utc=first_utc,
         actual_last_utc=last_utc,
-        actual_first_ist=_format_ist(first_utc, tz_name),
-        actual_last_ist=_format_ist(last_utc, tz_name),
+        actual_first_ist=format_ist(first_utc, tz_name),
+        actual_last_ist=format_ist(last_utc, tz_name),
         span_days=span_days,
         span_years=span_years,
         recent_gap_days=recent_gap_days,
@@ -1060,23 +1392,38 @@ def recommend_stations(
     audited: Sequence[StationAuditMetrics],
     config: AppConfig,
 ) -> tuple[list[StationAuditMetrics], list[StationAuditMetrics]]:
-    """Recommend 4-8 geographically balanced stations (Tier 1 strict, then Tier 2 active)."""
+    """Recommend 4-8 quality-first, jurisdiction-balanced stations (reference-grade preferred)."""
     disc_cfg = config.coverage_discovery
-    qualifying = sorted(
-        (s for s in audited if s.meets_strict_target),
+
+    tier1_ref = sorted(
+        (
+            s
+            for s in audited
+            if s.meets_strict_target and s.provider_reliability_tier == "reference"
+        ),
         key=lambda s: s.quality_score,
         reverse=True,
     )
-    tier2_active = sorted(
+    tier2_ref = sorted(
         (
             s
             for s in audited
             if not s.meets_strict_target
+            and s.provider_reliability_tier == "reference"
             and s.stubble_seasons_ge_50pct >= disc_cfg.min_stubble_seasons
             and s.recent_gap_days is not None
             and s.recent_gap_days <= 30.0
-            and s.usable_pct >= 65.0
+            and s.usable_pct >= 75.0
             and s.span_years >= 1.0
+        ),
+        key=lambda s: s.quality_score,
+        reverse=True,
+    )
+    tier1_low_cost = sorted(
+        (
+            s
+            for s in audited
+            if s.meets_strict_target and s.provider_reliability_tier != "reference"
         ),
         key=lambda s: s.quality_score,
         reverse=True,
@@ -1089,91 +1436,56 @@ def recommend_stations(
 
     def _add_station(station: StationAuditMetrics, reason: str) -> None:
         chosen_ids.add(station.location_id)
-        covered_cities.add(station.nearest_target_city)
-        seen_subregions.add(station.nearest_subregion)
+        covered_cities.add(station.jurisdiction_city)
+        seen_subregions.add(station.jurisdiction_subregion)
         recommended.append(station.model_copy(update={"recommendation_reason": reason}))
 
-    # Phase 1: cover distinct subregions from strict >= 2.0y qualifying stations first.
-    for station in qualifying:
-        if len(recommended) >= disc_cfg.recommend_max_stations:
-            break
-        if station.nearest_subregion not in seen_subregions:
-            _add_station(
-                station,
-                f"[Tier 1 >=2y] Top strict-target station in {station.nearest_subregion} "
-                f"({station.nearest_target_city}; {station.span_years:.2f}y, "
-                f"{station.usable_pct:.1f}% usable).",
-            )
+    def _fill_group(pool: Sequence[StationAuditMetrics], label: str) -> None:
+        for station in pool:
+            if len(recommended) >= disc_cfg.recommend_max_stations:
+                break
+            if (
+                station.location_id not in chosen_ids
+                and station.jurisdiction_subregion not in seen_subregions
+            ):
+                _add_station(
+                    station,
+                    f"{label} Best in {station.jurisdiction_subregion} "
+                    f"({station.jurisdiction_city}; {station.span_years:.2f}y, "
+                    f"{station.usable_pct:.1f}% usable).",
+                )
+        for station in pool:
+            if len(recommended) >= disc_cfg.recommend_max_stations:
+                break
+            if (
+                station.location_id not in chosen_ids
+                and station.jurisdiction_city not in covered_cities
+            ):
+                _add_station(
+                    station,
+                    f"{label} Adds {station.jurisdiction_city} ({station.jurisdiction_state}) "
+                    f"({station.span_years:.2f}y, {station.usable_pct:.1f}% usable).",
+                )
+        for station in pool:
+            if len(recommended) >= disc_cfg.recommend_max_stations:
+                break
+            if station.location_id not in chosen_ids:
+                _add_station(
+                    station,
+                    f"{label} High-reliability {station.jurisdiction_city} monitor "
+                    f"(score {station.quality_score:.1f}).",
+                )
 
-    # Phase 2: fill remaining strict-target stations across distinct cities.
-    for station in qualifying:
-        if len(recommended) >= disc_cfg.recommend_max_stations:
-            break
-        if (
-            station.location_id not in chosen_ids
-            and station.nearest_target_city not in covered_cities
-        ):
-            _add_station(
-                station,
-                f"[Tier 1 >=2y] Adds {station.nearest_target_city} coverage "
-                f"({station.span_years:.2f}y, {station.usable_pct:.1f}% usable).",
-            )
-
-    for station in qualifying:
-        if len(recommended) >= disc_cfg.recommend_max_stations:
-            break
-        if station.location_id not in chosen_ids:
-            _add_station(
-                station,
-                f"[Tier 1 >=2y] Additional high-reliability station near "
-                f"{station.nearest_target_city} (score {station.quality_score:.1f}).",
-            )
-
-    # Phase 3: when fewer than target max meet strict >= 2.0y continuous span (e.g., due to
-    # OpenAQ's 2023-2024 CPCB ingestion gap), add top subregion-balanced Tier-2 regulatory
-    # stations covering >= 2 Oct-Nov stubble seasons.
-    for station in tier2_active:
-        if len(recommended) >= disc_cfg.recommend_max_stations:
-            break
-        if (
-            station.location_id not in chosen_ids
-            and station.nearest_subregion not in seen_subregions
-        ):
-            _add_station(
-                station,
-                f"[Tier 2 <2y, 2 stubble seasons] Best active monitor in "
-                f"{station.nearest_subregion} ({station.nearest_target_city}; "
-                f"{station.span_years:.2f}y, {station.usable_pct:.1f}% usable).",
-            )
-
-    for station in tier2_active:
-        if len(recommended) >= disc_cfg.recommend_max_stations:
-            break
-        if (
-            station.location_id not in chosen_ids
-            and station.nearest_target_city not in covered_cities
-        ):
-            _add_station(
-                station,
-                f"[Tier 2 <2y, 2 stubble seasons] Active {station.nearest_target_city} "
-                f"monitor ({station.span_years:.2f}y, {station.usable_pct:.1f}% usable).",
-            )
-
-    for station in tier2_active:
-        if len(recommended) >= disc_cfg.recommend_max_stations:
-            break
-        if station.location_id not in chosen_ids:
-            _add_station(
-                station,
-                f"[Tier 2 <2y, 2 stubble seasons] High-completeness monitor near "
-                f"{station.nearest_target_city} (score {station.quality_score:.1f}).",
-            )
+    _fill_group(tier1_ref, "[Tier 1 Ref >=2y]")
+    _fill_group(tier2_ref, "[Tier 2 Ref <2y, 2 stubble seasons]")
+    if len(recommended) < disc_cfg.recommend_min_stations:
+        _fill_group(tier1_low_cost, "[Tier 1 Low-Cost >=2y]")
 
     fallbacks = sorted(
         (s for s in audited if s.location_id not in chosen_ids and s.observed_hours > 0),
         key=lambda s: s.quality_score,
         reverse=True,
-    )[:5]
+    )[:6]
     return recommended, fallbacks
 
 
@@ -1186,7 +1498,9 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
         f"- **Generated (IST):** `{report.generated_at_ist}`",
         f"- **Target Cities Searched:** {report.target_cities_count} (25 km radius each)",
         f"- **Unique PM2.5 Stations Discovered:** {report.discovered_pm25_stations_count}",
-        f"- **Stations Audited Successfully:** {report.audited_stations_count}",
+        f"- **Stations Audited Successfully:** {report.audited_stations_count} "
+        f"({report.audited_with_data_count} with data, "
+        f"{report.audited_zero_obs_count} zero-observation)",
         f"- **Failed Sensor Audits (API / Transport Errors):** {report.failed_audits_count}",
         (
             "- **Stations Meeting Strict 2y + 2-Stubble-Season Target:** "
@@ -1199,7 +1513,7 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
 
     if report.recommended_stations:
         header = (
-            "| ID | Station | Nearest City (km) | Subregion | Pollutants | "
+            "| ID | Station | Jurisdiction (State) | Subregion | Tier | "
             "Span (yrs) | Usable % | Med/Max Outage (h) | Stubble Seasons | Rationale |"
         )
         divider = "| ---: | :--- | :--- | :--- | :--- | ---: | ---: | :---: | :--- | :--- |"
@@ -1208,18 +1522,18 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
             stubble_str = ", ".join(
                 f"{k}: {v:.0f}%" for k, v in st.stubble_season_completeness_pct.items()
             )
-            city_col = f"{st.nearest_target_city} ({st.nearest_distance_km} km)"
+            jur_col = f"{st.jurisdiction_city} ({st.jurisdiction_state})"
             lines.append(
-                f"| {st.location_id} | {st.name} | {city_col} "
-                f"| {st.nearest_subregion} | {', '.join(st.available_pollutants)} "
+                f"| {st.location_id} | {st.name} | {jur_col} "
+                f"| {st.jurisdiction_subregion} | {st.provider_reliability_tier} "
                 f"| {st.span_years:.2f} | {st.usable_pct:.1f}% "
                 f"| {st.median_outage_hours:.0f} / {st.max_outage_hours} "
                 f"| {stubble_str or 'none'} | {st.recommendation_reason} |"
             )
     else:
         lines.append(
-            "_No audited stations met the strict 2-year / 2-stubble-season / "
-            "recent-activity criteria. See fallback candidates below._"
+            "_No audited stations met recommendation quality criteria. "
+            "See fallback candidates below._"
         )
 
     lines.extend(["", "## City-Level Discovery Summary", ""])
@@ -1243,17 +1557,25 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
     lines.extend(["", "## Audited Station Metrics", ""])
     if report.audited_stations:
         audit_header = (
-            "| ID | Station | City | First (IST) | Last (IST) | Missing % | "
-            "Med Monthly Miss % | Out-of-Range % | Stuck % | Strict Target |"
+            "| ID | Station | Jurisdiction | Tier | Grid | First (IST) | Last (IST) | "
+            "Missing % | Med/Max Mo Miss % | Stuck % | Collisions/Dups | Strict |"
         )
-        audit_divider = "| ---: | :--- | :--- | :--- | :--- | ---: | ---: | ---: | ---: | :---: |"
+        audit_divider = (
+            "| ---: | :--- | :--- | :--- | :---: | :--- | :--- | ---: | :---: | "
+            "---: | :---: | :---: |"
+        )
         lines.extend([audit_header, audit_divider])
         for st in report.audited_stations:
+            grid_lbl = f":{st.canonical_minute_utc:02d}Z"
+            mo_col = f"{st.median_monthly_missing_pct:.1f}% / {st.max_monthly_missing_pct:.1f}%"
+            col_dup = f"{st.offset_collision_count}/{st.duplicate_timestamp_count}"
             lines.append(
-                f"| {st.location_id} | {st.name} | {st.nearest_target_city} "
+                f"| {st.location_id} | {st.name} "
+                f"| {st.jurisdiction_city} ({st.jurisdiction_state}) "
+                f"| {st.provider_reliability_tier} | {grid_lbl} "
                 f"| {st.actual_first_ist or '-'} | {st.actual_last_ist or '-'} "
-                f"| {st.overall_missing_pct:.1f}% | {st.median_monthly_missing_pct:.1f}% "
-                f"| {st.out_of_range_pct:.2f}% | {st.stuck_sensor_pct:.2f}% "
+                f"| {st.overall_missing_pct:.1f}% | {mo_col} "
+                f"| {st.stuck_sensor_pct:.2f}% | {col_dup} "
                 f"| {'Yes' if st.meets_strict_target else 'No'} |"
             )
     else:
@@ -1262,25 +1584,27 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
     lines.extend(["", "## Failed Sensor Audits", ""])
     if report.failed_audits:
         lines.append(
-            "These sensors failed during hourly retrieval after retries; they are **not** "
+            "These sensors failed one or more 90-day chunks after retries; they are **not** "
             "counted as inactive or zero-observation sensors."
         )
         lines.append("")
         fail_header = (
-            "| Location ID | Station | City | Sensor ID | Error Code | Retries | "
-            "Failed At (IST) | Error Detail |"
+            "| Location ID | Station | Jurisdiction | Sensor ID | Chunks OK/Total | "
+            "Error Code | Retries | Failed At (IST) | Error Detail |"
         )
-        fail_divider = "| ---: | :--- | :--- | ---: | :---: | ---: | :--- | :--- |"
+        fail_divider = "| ---: | :--- | :--- | ---: | :---: | :---: | ---: | :--- | :--- |"
         lines.extend([fail_header, fail_divider])
         for f in report.failed_audits:
             err_code = str(f.error_code) if f.error_code is not None else "transport"
+            chunks_col = f"{f.successful_chunks}/{f.total_chunks}"
             lines.append(
-                f"| {f.location_id} | {f.station_name} | {f.nearest_target_city} "
-                f"| {f.sensor_id} | {err_code} | {f.retry_count} "
+                f"| {f.location_id} | {f.station_name} "
+                f"| {f.jurisdiction_city} ({f.jurisdiction_state}) "
+                f"| {f.sensor_id} | {chunks_col} | {err_code} | {f.retry_count} "
                 f"| {f.failed_at_ist} | {f.error_message} |"
             )
     else:
-        lines.append("_None — all attempted sensor audits completed without request exhaustion._")
+        lines.append("_None - all attempted 90-day chunks completed without request exhaustion._")
 
     failed_ids_set = {f.location_id for f in report.failed_audits}
     inactive_discovered = [
@@ -1316,11 +1640,11 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
         inactive_summary += " ..."
     lines.append(
         f"- **Inactive / Mobile / Stale Metadata ({len(inactive_discovered)} "
-        f"of {report.discovered_pm25_stations_count} discovered):** "
+        f"of {report.discovered_pm25_stations_count} discovered, excluded from audit budget):** "
         f"{inactive_summary or 'none'}"
     )
     zero_summary = ", ".join(
-        f"{s.location_id} ({s.name}, {s.nearest_target_city})" for s in zero_obs_audited
+        f"{s.location_id} ({s.name}, {s.jurisdiction_city})" for s in zero_obs_audited
     )
     lines.append(
         f"- **Audited with Zero Hourly Observations (HTTP 200 Empty, "
@@ -1338,7 +1662,7 @@ def render_coverage_markdown(report: CoverageReportResult) -> str:
             if st.stuck_sensor_pct >= 5.0:
                 flags.append(f"stuck ({st.stuck_sensor_pct:.1f}%)")
             lines.append(
-                f"- **{st.location_id} ({st.name}, {st.nearest_target_city}):** {', '.join(flags)}"
+                f"- **{st.location_id} ({st.name}, {st.jurisdiction_city}):** {', '.join(flags)}"
             )
 
     if report.notes:
@@ -1357,18 +1681,26 @@ def discover_and_evaluate_coverage(
     now_utc: datetime | None = None,
     output_md: Path | None = None,
     output_json: Path | None = None,
+    progress: ProgressReporter | None = None,
 ) -> CoverageReportResult:
-    """Run end-to-end Phase 0 OpenAQ station discovery, hourly audit, and reporting."""
+    """Run end-to-end Phase 0 OpenAQ station discovery, chunked hourly audit, and reporting."""
+    reporter = progress or NullProgressReporter()
+    disc_cfg = config.coverage_discovery
     if now_utc is None:
         reference_utc = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
-        # Snap live query bounds to UTC day boundary so same-day retries reuse hourly cache.
         query_end_utc = reference_utc.replace(hour=0) + timedelta(days=1)
     else:
-        reference_utc = now_utc.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        reference_utc = ensure_utc(now_utc).replace(minute=0, second=0, microsecond=0)
         query_end_utc = reference_utc
-    query_start_utc = query_end_utc - timedelta(days=config.coverage_discovery.audit_lookback_days)
+    query_start_utc = query_end_utc - timedelta(days=disc_cfg.audit_lookback_days)
 
     city_locations: dict[str, list[OpenAQLocation]] = {}
+    reporter.start_task(
+        "discover_cities",
+        source="OpenAQ Discovery",
+        operation="Scanning city locations",
+        total=len(config.regions.cities),
+    )
     for city in config.regions.cities:
         logger.info("Discovering OpenAQ PM2.5 locations near %s...", city.name)
         locs = client.fetch_locations_near(
@@ -1378,6 +1710,13 @@ def discover_and_evaluate_coverage(
             parameters_id=config.apis.openaq.pm25_parameter_id,
         )
         city_locations[city.name] = locs
+        reporter.advance(
+            "discover_cities",
+            station=city.name,
+            fetched=len(locs),
+            processed=len(locs),
+        )
+    reporter.finish_task("discover_cities")
 
     candidates = build_station_candidates(
         city_locations,
@@ -1385,58 +1724,107 @@ def discover_and_evaluate_coverage(
         pm25_parameter_id=config.apis.openaq.pm25_parameter_id,
     )
     to_audit = select_candidates_for_audit(candidates, config, reference_utc=reference_utc)
+    skipped_candidates = max(len(candidates) - len(to_audit), 0)
 
     audited_metrics: list[StationAuditMetrics] = []
     failed_audits: list[FailedSensorAudit] = []
+    reporter.start_task(
+        "audit_stations",
+        source="OpenAQ Audit",
+        operation="Auditing 90d hourly chunks",
+        total=len(to_audit),
+    )
+    if skipped_candidates > 0:
+        reporter.advance("audit_stations", step=0, skipped=skipped_candidates)
+
     for cand in to_audit:
         logger.info(
-            "Auditing hourly history for station %d (%s, nearest %s)...",
+            "Auditing hourly history for station %d (%s, %s [%s])...",
             cand.location_id,
             cand.name,
-            cand.nearest_target_city,
+            cand.jurisdiction_city,
+            cand.jurisdiction_state,
         )
-        try:
-            records = client.fetch_sensor_hours(
-                cand.primary_pm25_sensor_id,
-                datetime_from=query_start_utc,
-                datetime_to=query_end_utc,
-                max_pages=config.coverage_discovery.max_pages_per_sensor,
+        effective_start = query_start_utc
+        if cand.metadata_first_utc is not None:
+            meta_day = ensure_utc(cand.metadata_first_utc).replace(
+                hour=0, minute=0, second=0, microsecond=0
             )
-        except OpenAQRequestError as exc:
+            if meta_day > effective_start:
+                effective_start = meta_day
+
+        chunk_res = client.fetch_sensor_hours_chunked(
+            cand.primary_pm25_sensor_id,
+            datetime_from=effective_start,
+            datetime_to=query_end_utc,
+            chunk_days=disc_cfg.chunk_days,
+            max_pages_per_chunk=disc_cfg.max_pages_per_chunk,
+            max_failed_chunks=disc_cfg.max_failed_chunks_per_sensor,
+        )
+        date_span = f"{effective_start:%Y-%m-%d}..{query_end_utc:%Y-%m-%d}"
+        st_label = f"{cand.location_id} ({cand.jurisdiction_city})"
+        if chunk_res.failed_chunks:
             failed_utc = datetime.now(UTC)
+            first_fail = chunk_res.failed_chunks[0]
             logger.error(
-                "Hourly audit failed for station %d sensor %d (%s) "
-                "[code=%s, retries=%d]: %s; continuing with remaining sensors.",
+                "Hourly audit incomplete for station %d sensor %d (%s): "
+                "%d/%d chunks succeeded, %d failed [first code=%s, retries=%d]; continuing.",
                 cand.location_id,
                 cand.primary_pm25_sensor_id,
                 cand.name,
-                exc.status_code,
-                exc.retry_count,
-                exc,
+                chunk_res.completed_chunks,
+                chunk_res.total_chunks,
+                len(chunk_res.failed_chunks),
+                first_fail.error_code,
+                first_fail.retry_count,
             )
             failed_audits.append(
                 FailedSensorAudit(
                     location_id=cand.location_id,
                     station_name=cand.name,
+                    jurisdiction_city=cand.jurisdiction_city,
+                    jurisdiction_state=cand.jurisdiction_state,
                     nearest_target_city=cand.nearest_target_city,
                     nearest_subregion=cand.nearest_subregion,
                     sensor_id=cand.primary_pm25_sensor_id,
-                    error_code=exc.status_code,
-                    retry_count=exc.retry_count,
-                    error_message=str(exc),
+                    error_code=first_fail.error_code,
+                    retry_count=sum(fc.retry_count for fc in chunk_res.failed_chunks),
+                    successful_chunks=chunk_res.completed_chunks,
+                    total_chunks=chunk_res.total_chunks,
+                    failed_chunks=chunk_res.failed_chunks,
+                    error_message=first_fail.error_message,
                     failed_at_utc=failed_utc,
-                    failed_at_ist=_format_ist(failed_utc, config.project.display_timezone) or "",
+                    failed_at_ist=format_ist(failed_utc, config.project.display_timezone) or "",
                 )
+            )
+            reporter.advance(
+                "audit_stations",
+                station=st_label,
+                date_range=date_span,
+                retry_status=f"failed HTTP {first_fail.error_code}",
+                fetched=len(chunk_res.records),
+                failed=1,
+                retries=sum(fc.retry_count for fc in chunk_res.failed_chunks),
             )
             continue
 
         audited_metrics.append(
-            analyze_hourly_coverage(cand, records, config, reference_utc=reference_utc)
+            analyze_hourly_coverage(cand, chunk_res.records, config, reference_utc=reference_utc)
         )
+        reporter.advance(
+            "audit_stations",
+            station=st_label,
+            date_range=date_span,
+            fetched=len(chunk_res.records),
+            processed=1,
+        )
+    reporter.finish_task("audit_stations")
 
     audited_metrics.sort(key=lambda s: s.quality_score, reverse=True)
     audited_ids_set = {s.location_id for s in audited_metrics}
     failed_ids_set = {f.location_id for f in failed_audits}
+    with_data_count = sum(1 for s in audited_metrics if s.observed_hours > 0)
+    zero_obs_count = sum(1 for s in audited_metrics if s.observed_hours == 0)
 
     city_summaries = [
         CityCoverageAudit(
@@ -1460,31 +1848,39 @@ def discover_and_evaluate_coverage(
     strict_count = sum(1 for s in audited_metrics if s.meets_strict_target)
 
     notes: list[str] = [
-        "OpenAQ v3 hourly timestamps follow exclusive period-ending UTC convention; "
-        "IST strings convert UTC to Asia/Kolkata (+05:30).",
-        f"Stuck sensor rule: >= {config.coverage_discovery.stuck_sensor_consecutive_hours} "
+        "OpenAQ v3 hourly timestamps follow exclusive period-ending UTC convention. "
+        "CPCB stations in India aggregate on IST clock hours (:30Z UTC, e.g. 20:30Z = 02:00 IST); "
+        "original :30Z vs :00Z minutes are preserved without blind truncation.",
+        "Pre-2024-10-23 non-CPCB dual-grid windows (:00Z and :30Z) are resolved by selecting "
+        "one canonical grid per sensor without silent overwrites; collision counts are reported.",
+        "Leakage-safe weather alignment rule: CPCB :30Z IST-hour observations join to UTC-hourly "
+        "weather at floor_utc_hour (weather_ts <= obs_end_utc, midpoint of the 1h PM2.5 window).",
+        f"Hourly queries use {disc_cfg.chunk_days}-day windows to prevent OpenAQ 408 timeouts.",
+        f"Stuck sensor rule: >= {disc_cfg.stuck_sensor_consecutive_hours} "
         "consecutive identical finite PM2.5 readings.",
-        f"Range check: flags values < {config.coverage_discovery.impossible_low_ug_m3} or "
-        f"> {config.coverage_discovery.impossible_high_ug_m3} ug/m3.",
+        f"Range check: flags values < {disc_cfg.impossible_low_ug_m3} or "
+        f"> {disc_cfg.impossible_high_ug_m3} ug/m3.",
     ]
     if failed_audits:
         notes.append(
-            f"{len(failed_audits)} sensor audit(s) failed after retries and were excluded from "
-            "coverage percentages rather than fabricated as zero observations."
+            f"{len(failed_audits)} sensor audit(s) had failed 90-day chunk(s) and were excluded "
+            "from coverage percentages rather than fabricated as zero observations."
         )
-    if len(recommended) < config.coverage_discovery.recommend_min_stations:
+    if len(recommended) < disc_cfg.recommend_min_stations:
         notes.append(
-            f"Only {len(recommended)} audited station(s) satisfied the strict 2-year / "
-            "2-stubble-season target; review fallback candidates before approving Phase 1 list."
+            f"Only {len(recommended)} audited station(s) satisfied recommendation criteria; "
+            "review fallback candidates before approving Phase 1 list."
         )
 
     report = CoverageReportResult(
         generated_at_utc=reference_utc,
-        generated_at_ist=_format_ist(reference_utc, config.project.display_timezone) or "",
+        generated_at_ist=format_ist(reference_utc, config.project.display_timezone) or "",
         display_timezone=config.project.display_timezone,
         target_cities_count=len(config.regions.cities),
         discovered_pm25_stations_count=len(candidates),
         audited_stations_count=len(audited_metrics),
+        audited_with_data_count=with_data_count,
+        audited_zero_obs_count=zero_obs_count,
         failed_audits_count=len(failed_audits),
         strict_qualifying_count=strict_count,
         city_summaries=city_summaries,

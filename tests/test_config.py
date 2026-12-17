@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from haryana_aqi.config import load_config, load_env_settings
+from haryana_aqi.config import load_config, load_env_settings, load_stations_config
 from haryana_aqi.logging import SecretRedactionFilter
 
 
@@ -53,3 +53,13 @@ def test_env_settings_and_log_redaction(tmp_path: Path) -> None:
     assert "super-secret-openaq-123" not in rendered
     assert "super-secret-firms-456" not in rendered
     assert rendered.count("***REDACTED***") == 2
+
+
+def test_stations_config_aux_pollutants_are_strings() -> None:
+    """Ensure YAML 1.1 `no` is parsed as string `'no'`, never boolean `False`."""
+    stations_cfg = load_stations_config()
+    assert len(stations_cfg.stations) == 8
+    for st in stations_cfg.stations:
+        assert all(isinstance(p, str) for p in st.aux_pollutants)
+        if not st.pm25_only:
+            assert "no" in st.aux_pollutants

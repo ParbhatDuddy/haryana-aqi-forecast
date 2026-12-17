@@ -10,13 +10,13 @@ repos:
     hooks:
       - id: repo-hygiene
         name: repo-hygiene (yaml, size, keys, eof, whitespace)
-        entry: python -m uv run --no-sync python scripts/repo_checks.py
+        entry: uv run --no-sync python scripts/repo_checks.py
         language: system
         types: [file]
 
       - id: pyright
         name: pyright
-        entry: python -m uv run --no-sync python -m pyright
+        entry: uv run --no-sync python -m pyright
         language: system
         types: [python]
         pass_filenames: false

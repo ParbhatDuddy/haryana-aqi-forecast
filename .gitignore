@@ -38,6 +38,10 @@ mlartifacts/
 # Notebook checkpoints
 .ipynb_checkpoints/
 
+# Frontend dashboard build & dependencies
+dashboard/node_modules/
+dashboard/dist/
+
 # OS & editor files
 .DS_Store
 Thumbs.db

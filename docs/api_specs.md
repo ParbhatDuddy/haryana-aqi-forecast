@@ -16,7 +16,12 @@ This document records verified endpoints, authentication, rate limits, units, an
   2. `GET /v3/sensors/{sensors_id}/hours?datetime_from=...&datetime_to=...&limit=1000&page=1`
      - Recommended precomputed hourly average endpoint (lower timeout risk than `/measurements/hourly`).
      - Supports ISO-8601 UTC strings in `datetime_from` / `datetime_to`; max `limit=1000`.
-- **Timestamp Convention:** OpenAQ uses an **exclusive period-ending** convention (`datetimeFrom` to `datetimeTo` in UTC and local): an hourly timestamp ending at `03:00Z` covers `02:00Z`–`02:59Z`. All internal timestamps are stored in `UTC` and converted to `Asia/Kolkata` (`IST`) strictly for display.
+- **Timestamp Convention & Provider Differences (Verified on Live Data):**
+  - OpenAQ uses an **exclusive period-ending** convention (`datetimeFrom` to `datetimeTo` in UTC and local).
+  - **CPCB / HSPCB / DPCC / UPPCB / CPCC (`provider == "CPCB"`):** Sensors in India aggregate on IST clock hours (`Asia/Kolkata`, `UTC+05:30`), so `datetimeTo.utc` ends at **`:30:00Z`** (e.g., `20:30:00Z` = `02:00 IST`, representing `01:00–02:00 IST`). Raw `:30Z` minutes are preserved without truncating to `:00Z`.
+  - **Non-CPCB (`AirNow`, `Clarity`, `AirGradient`):** Prior to `2024-10-23T15:00Z`, OpenAQ `/hours` emitted overlapping `:00Z` and `:30Z` 1-hour aggregations; after `2024-10-23T15:00Z`, India sensors emit `:30Z` only. Deduplication selects one canonical grid per sensor without silent overwrites.
+  - **Weather Join Rule (Leakage-Safe):** Hourly Open-Meteo UTC timestamps (`:00Z`) align to CPCB `:30Z` period-end targets via `floor_utc_hour` (`20:30Z -> 20:00Z`), which lies at the midpoint of the `[19:30Z, 20:30Z)` PM2.5 interval and strictly satisfies `weather_ts <= obs_end_utc`.
+  - **Query Chunking:** Hourly queries are chunked into **90-day windows** to avoid OpenAQ `408 Request Timeout` errors on deep page offsets.
 
 ## 2. Open-Meteo (Keyless Non-Commercial Free Tier)
 
@@ -28,10 +33,11 @@ This document records verified endpoints, authentication, rate limits, units, an
      - Confirmed hourly variables available: `temperature_2m`, `relative_humidity_2m`, `surface_pressure` (`hPa`), `precipitation` (`mm`), `wind_speed_10m` (defaults to `km/h`; pass `wind_speed_unit=ms` for `m/s`), `wind_direction_10m` (`°`), and `boundary_layer_height` (`m`).
   2. **Operational Weather Forecast:** `https://api.open-meteo.com/v1/forecast`
      - Used at inference time for future meteorological features (`h = 1..72`), avoiding target-window weather leakage.
+     - Does **not** return model initialization/issue timestamps in JSON responses; operational snapshots are keyed by client `retrieved_at_utc` (never misrepresented as `issue_time_utc`).
   3. **Air Quality / CAMS Baseline:** `https://air-quality-api.open-meteo.com/v1/air-quality`
      - Powered by Copernicus Atmosphere Monitoring Service (CAMS).
-     - Hourly variables: `pm2_5`, `pm10`, `nitrogen_dioxide`, `ozone`, etc.
-     - **Verified Caveat:** Unlike ERA5 weather history, the CAMS air-quality archive on Open-Meteo retains archived forecasts starting roughly from **2022 onward** (shorter historical depth than ERA5).
+     - Hourly variables: `pm2_5`, `pm10`, `nitrogen_dioxide`, `ozone` (`μg/m³`).
+     - **Verified Caveats:** Live `GET` verified `start_date`/`end_date` historical support back to `2023-12-18` (HTTP `200`). Operational `forecast_days=7` returns `168` slots with only `121` non-null `pm2_5` hours (`47` trailing `null`s), whereas `forecast_days=5` returns `120` complete non-null hours; Phase 1 restricts operational CAMS `forecast_days` to `1..5` and `past_days <= 92`.
 - **Timezone Default:** `GMT` / `UTC` (`timezone=UTC` passed explicitly).
 
 ## 3. NASA FIRMS Area CSV API

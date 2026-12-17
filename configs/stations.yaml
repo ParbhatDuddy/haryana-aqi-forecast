@@ -1,0 +1,176 @@
+stations:
+  - location_id: 10921
+    name: "NISE Gwal Pahari, Gurugram - IMD"
+    city: Gurugram
+    state: Haryana
+    subregion: haryana_ncr
+    role: core_target
+    provider: CPCB
+    owner: "India Meteorological Department"
+    latitude: 28.422681
+    longitude: 77.148944
+    primary_pm25_sensor_id: 12235707
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10]
+    qc:
+      review_ceiling: 1000.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "Primary SE Gurugram-Aravalli corridor anchor (1.82y from 2025-02-19 IST)."
+
+  - location_id: 3410004
+    name: "Amity University, Panchgaon - IITM"
+    city: Gurugram
+    state: Haryana
+    subregion: haryana_ncr
+    role: core_target
+    provider: CPCB
+    owner: "OpenAQ admin"
+    latitude: 28.3153
+    longitude: 76.9143
+    primary_pm25_sensor_id: 12238725
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10, relativehumidity, so2, temperature, wind_direction, wind_speed]
+    qc:
+      review_ceiling: 1000.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "SW Gurugram peri-urban/highway contrast with low stuck rate (1.82y from 2025-02-19 IST)."
+
+  - location_id: 10910
+    name: "Sector-12, Karnal - HSPCB"
+    city: Karnal
+    state: Haryana
+    subregion: north_haryana
+    role: core_target
+    provider: CPCB
+    owner: "Haryana State Pollution Control Board"
+    latitude: 29.6953
+    longitude: 77.0027
+    primary_pm25_sensor_id: 14275735
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10, relativehumidity, so2, temperature, wind_direction, wind_speed]
+    qc:
+      review_ceiling: 1000.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "North Haryana GT-Road paddy-belt target (1.20y from 2025-10-03 IST); known >50k scaling faults in May 2026."
+
+  - location_id: 6963
+    name: "Police Lines, Jind - HSPCB"
+    city: Jind
+    state: Haryana
+    subregion: central_west_haryana
+    role: core_target
+    provider: CPCB
+    owner: "Haryana State Pollution Control Board"
+    latitude: 29.307814
+    longitude: 76.337619
+    primary_pm25_sensor_id: 14259006
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10, relativehumidity, so2, temperature, wind_direction, wind_speed]
+    qc:
+      review_ceiling: 1000.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "Interior Central-West Haryana anchor (1.21y from 2025-10-01 IST); preserves 1230.0 spike as EXTREME_UNRESOLVED."
+
+  - location_id: 6972
+    name: "Nathu Colony, Ballabgarh - HSPCB"
+    city: Faridabad
+    state: Haryana
+    subregion: haryana_ncr
+    role: core_target
+    provider: CPCB
+    owner: "Haryana State Pollution Control Board"
+    latitude: 28.3419248
+    longitude: 77.319699
+    primary_pm25_sensor_id: 14283600
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10, relativehumidity, so2, temperature, wind_direction, wind_speed]
+    qc:
+      review_ceiling: 1000.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "Eastern Haryana-NCR industrial monitor (1.20y from 2025-10-04 IST)."
+
+  - location_id: 233415
+    name: "Sector 22, Chandigarh - CPCC"
+    city: Chandigarh
+    state: Chandigarh
+    subregion: chandigarh_tricity
+    role: core_target
+    provider: CPCB
+    owner: "Chandigarh Pollution Control Committee"
+    latitude: 30.735567
+    longitude: 76.77571400000001
+    primary_pm25_sensor_id: 12236806
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10, relativehumidity, so2, temperature, wind_direction, wind_speed]
+    qc:
+      review_ceiling: 800.0
+      hard_fault_ceiling: 2500.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "Northern Tricity anchor (1.82y from 2025-02-19 IST); lower provisional ceilings match foothills background."
+
+  - location_id: 10485
+    name: "Narela, Delhi - DPCC"
+    city: Delhi
+    state: Delhi
+    subregion: delhi_ncr
+    role: core_target
+    provider: CPCB
+    owner: "Delhi Pollution Control Committee"
+    latitude: 28.822836
+    longitude: 77.101981
+    primary_pm25_sensor_id: 12235056
+    pm25_only: false
+    integer_resolution: false
+    aux_pollutants: [co, "no", no2, nox, o3, pm10, relativehumidity, so2, temperature, wind_direction, wind_speed]
+    qc:
+      review_ceiling: 1200.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 6
+      confirmed_run_hours: 12
+      keep_unresolved_extreme: false
+    notes: "Highest-completeness NCR monitor (1.82y, 91.49% usable) on Sonipat-Delhi corridor."
+
+  - location_id: 8118
+    name: "New Delhi"
+    city: Delhi
+    state: Delhi
+    subregion: delhi_ncr
+    role: supporting_historical
+    provider: AirNow
+    owner: "Unknown Governmental Organization"
+    latitude: 28.63576
+    longitude: 77.22445
+    primary_pm25_sensor_id: 23534
+    pm25_only: true
+    integer_resolution: true
+    aux_pollutants: []
+    qc:
+      review_ceiling: 1200.0
+      hard_fault_ceiling: 3000.0
+      suspect_run_hours: 10
+      confirmed_run_hours: 18
+      keep_unresolved_extreme: false
+    notes: "Supporting 3y historical anchor only (PM2.5 only, integer-rounded, 2024 gaps, raw :00Z preserved untouched)."
