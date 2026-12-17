@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="476" viewBox="0 0 920 476" font-family="Segoe UI, Arial, sans-serif">
+<rect width="920" height="476" fill="#ffffff"/>
+<text x="24" y="30" font-size="17" font-weight="700" fill="#111827">Station Hourly PM2.5 Coverage &amp; QC Breakdown</text>
+<text x="24" y="50" font-size="12" fill="#4b5563">Canonical :30Z UTC hourly grid; usable = VALID + STUCK_SUSPECT; max outage marked</text>
+<rect x="250" y="62" width="12" height="12" fill="#10b981" rx="2"/>
+<text x="267" y="72" font-size="11" fill="#374151">Usable (VALID + STUCK_SUSPECT)</text>
+<rect x="477.0" y="62" width="12" height="12" fill="#9ca3af" rx="2"/>
+<text x="494.0" y="72" font-size="11" fill="#374151">Missing / Null</text>
+<rect x="600.0" y="62" width="12" height="12" fill="#ef4444" rx="2"/>
+<text x="617.0" y="72" font-size="11" fill="#374151">Stuck Confirmed / Invalid / Extreme</text>
+<text x="240" y="103" text-anchor="end" font-size="12" fill="#111827">Delhi (10485) [CPCB]</text>
+<rect x="250" y="89" width="494.1" height="20" fill="#10b981"/>
+<rect x="744.1" y="89" width="45.9" height="20" fill="#9ca3af"/>
+<text x="800" y="103" font-size="11.5" font-weight="600" fill="#111827">91.49% (14,640/16,001h)</text>
+<text x="240" y="145" text-anchor="end" font-size="12" fill="#111827">Karnal (10910) [CPCB]</text>
+<rect x="250" y="131" width="482.3" height="20" fill="#10b981"/>
+<rect x="732.3" y="131" width="57.6" height="20" fill="#9ca3af"/>
+<text x="800" y="145" font-size="11.5" font-weight="600" fill="#111827">89.32% (9,437/10,565h)</text>
+<text x="240" y="187" text-anchor="end" font-size="12" fill="#111827">Chandigarh (233415) [CPCB]</text>
+<rect x="250" y="173" width="472.9" height="20" fill="#10b981"/>
+<rect x="722.9" y="173" width="67.1" height="20" fill="#9ca3af"/>
+<text x="800" y="187" font-size="11.5" font-weight="600" fill="#111827">87.57% (14,012/16,001h)</text>
+<text x="240" y="229" text-anchor="end" font-size="12" fill="#111827">Gurugram (10921) [CPCB]</text>
+<rect x="250" y="215" width="466.0" height="20" fill="#10b981"/>
+<rect x="716.0" y="215" width="72.2" height="20" fill="#9ca3af"/>
+<rect x="788.2" y="215" width="1.8" height="20" fill="#ef4444"/>
+<text x="800" y="229" font-size="11.5" font-weight="600" fill="#111827">86.30% (13,809/16,001h)</text>
+<text x="240" y="271" text-anchor="end" font-size="12" fill="#111827">Faridabad (6972) [CPCB]</text>
+<rect x="250" y="257" width="462.8" height="20" fill="#10b981"/>
+<rect x="712.8" y="257" width="76.6" height="20" fill="#9ca3af"/>
+<rect x="789.3" y="257" width="0.7" height="20" fill="#ef4444"/>
+<text x="800" y="271" font-size="11.5" font-weight="600" fill="#111827">85.70% (9,036/10,544h)</text>
+<text x="240" y="313" text-anchor="end" font-size="12" fill="#111827">Gurugram (3410004) [CPCB]</text>
+<rect x="250" y="299" width="461.2" height="20" fill="#10b981"/>
+<rect x="711.2" y="299" width="78.2" height="20" fill="#9ca3af"/>
+<rect x="789.4" y="299" width="0.6" height="20" fill="#ef4444"/>
+<text x="800" y="313" font-size="11.5" font-weight="600" fill="#111827">85.40% (13,665/16,001h)</text>
+<text x="240" y="355" text-anchor="end" font-size="12" fill="#111827">Jind (6963) [CPCB]</text>
+<rect x="250" y="341" width="454.7" height="20" fill="#10b981"/>
+<rect x="704.7" y="341" width="85.2" height="20" fill="#9ca3af"/>
+<text x="800" y="355" font-size="11.5" font-weight="600" fill="#111827">84.21% (8,939/10,615h)</text>
+<text x="240" y="397" text-anchor="end" font-size="12" fill="#111827">Delhi (8118) [AirNow]</text>
+<rect x="250" y="383" width="480.6" height="20" fill="#10b981"/>
+<rect x="730.6" y="383" width="59.4" height="20" fill="#9ca3af"/>
+<text x="800" y="397" font-size="11.5" font-weight="600" fill="#111827">89.00% (23,400/26,293h)</text>
+<text x="24" y="464" font-size="10.5" fill="#6b7280">Source: OpenAQ v3 canonical observations (data/aqi.duckdb). Units: hours &amp; %.</text>
+</svg>

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" font-family="Segoe UI, Arial, sans-serif">
+<rect width="960" height="460" fill="#ffffff"/>
+<text x="24" y="30" font-size="17" font-weight="700" fill="#111827">Seasonal Mean PM2.5 Concentration by Station (Indian Meteorological Seasons, IST)</text>
+<text x="24" y="50" font-size="12" fill="#4b5563">Post-Monsoon (Oct-Nov) and Winter (Dec-Feb) exhibit 2-4x higher PM2.5 than Monsoon (Jun-Sep)</text>
+<rect x="75" y="62" width="12" height="12" fill="#2563eb" rx="2"/>
+<text x="92" y="72" font-size="11" fill="#374151">Winter (DJF)</text>
+<rect x="190.6" y="62" width="12" height="12" fill="#f59e0b" rx="2"/>
+<text x="207.6" y="72" font-size="11" fill="#374151">Summer (MAM)</text>
+<rect x="306.2" y="62" width="12" height="12" fill="#10b981" rx="2"/>
+<text x="323.2" y="72" font-size="11" fill="#374151">Monsoon (JJAS)</text>
+<rect x="435.4" y="62" width="12" height="12" fill="#dc2626" rx="2"/>
+<text x="452.4" y="72" font-size="11" fill="#374151">Post-Monsoon (ON)</text>
+<line x1="75" y1="375.0" x2="920" y2="375.0" stroke="#e5e7eb"/>
+<text x="67" y="379.0" text-anchor="end" font-size="10.5" fill="#4b5563">0</text>
+<line x1="75" y1="305.0" x2="920" y2="305.0" stroke="#e5e7eb"/>
+<text x="67" y="309.0" text-anchor="end" font-size="10.5" fill="#4b5563">47</text>
+<line x1="75" y1="235.0" x2="920" y2="235.0" stroke="#e5e7eb"/>
+<text x="67" y="239.0" text-anchor="end" font-size="10.5" fill="#4b5563">94</text>
+<line x1="75" y1="165.0" x2="920" y2="165.0" stroke="#e5e7eb"/>
+<text x="67" y="169.0" text-anchor="end" font-size="10.5" fill="#4b5563">141</text>
+<line x1="75" y1="95.0" x2="920" y2="95.0" stroke="#e5e7eb"/>
+<text x="67" y="99.0" text-anchor="end" font-size="10.5" fill="#4b5563">187</text>
+<rect x="84.0" y="146.5" width="19.9" height="228.5" fill="#2563eb"/>
+<rect x="105.9" y="248.7" width="19.9" height="126.3" fill="#f59e0b"/>
+<rect x="127.8" y="315.5" width="19.9" height="59.5" fill="#10b981"/>
+<rect x="149.7" y="137.2" width="19.9" height="237.8" fill="#dc2626"/>
+<text x="127.8" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Delhi</text>
+<text x="127.8" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(10485)</text>
+<rect x="189.6" y="256.2" width="19.9" height="118.8" fill="#2563eb"/>
+<rect x="211.5" y="280.7" width="19.9" height="94.3" fill="#f59e0b"/>
+<rect x="233.4" y="300.9" width="19.9" height="74.1" fill="#10b981"/>
+<rect x="255.3" y="248.9" width="19.9" height="126.1" fill="#dc2626"/>
+<text x="233.4" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Karnal</text>
+<text x="233.4" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(10910)</text>
+<rect x="295.2" y="276.9" width="19.9" height="98.1" fill="#2563eb"/>
+<rect x="317.2" y="327.7" width="19.9" height="47.3" fill="#f59e0b"/>
+<rect x="339.1" y="344.7" width="19.9" height="30.3" fill="#10b981"/>
+<rect x="361.0" y="299.1" width="19.9" height="75.9" fill="#dc2626"/>
+<text x="339.1" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Chandigarh</text>
+<text x="339.1" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(233415)</text>
+<rect x="400.9" y="203.2" width="19.9" height="171.8" fill="#2563eb"/>
+<rect x="422.8" y="284.5" width="19.9" height="90.5" fill="#f59e0b"/>
+<rect x="444.7" y="326.9" width="19.9" height="48.1" fill="#10b981"/>
+<rect x="466.6" y="191.9" width="19.9" height="183.1" fill="#dc2626"/>
+<text x="444.7" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Gurugram</text>
+<text x="444.7" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(10921)</text>
+<rect x="506.5" y="219.9" width="19.9" height="155.1" fill="#2563eb"/>
+<rect x="528.4" y="276.2" width="19.9" height="98.8" fill="#f59e0b"/>
+<rect x="550.3" y="301.1" width="19.9" height="73.9" fill="#10b981"/>
+<rect x="572.2" y="210.2" width="19.9" height="164.8" fill="#dc2626"/>
+<text x="550.3" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Faridabad</text>
+<text x="550.3" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(6972)</text>
+<rect x="612.1" y="275.3" width="19.9" height="99.7" fill="#2563eb"/>
+<rect x="634.0" y="291.2" width="19.9" height="83.8" fill="#f59e0b"/>
+<rect x="655.9" y="319.0" width="19.9" height="56.0" fill="#10b981"/>
+<rect x="677.8" y="266.5" width="19.9" height="108.5" fill="#dc2626"/>
+<text x="655.9" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Gurugram</text>
+<text x="655.9" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(3410004)</text>
+<rect x="717.8" y="251.9" width="19.9" height="123.1" fill="#2563eb"/>
+<rect x="739.7" y="270.5" width="19.9" height="104.5" fill="#f59e0b"/>
+<rect x="761.6" y="285.6" width="19.9" height="89.4" fill="#10b981"/>
+<rect x="783.5" y="223.4" width="19.9" height="151.6" fill="#dc2626"/>
+<text x="761.6" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Jind</text>
+<text x="761.6" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(6963)</text>
+<rect x="823.4" y="125.0" width="19.9" height="250.0" fill="#2563eb"/>
+<rect x="845.3" y="275.6" width="19.9" height="99.4" fill="#f59e0b"/>
+<rect x="867.2" y="322.4" width="19.9" height="52.6" fill="#10b981"/>
+<rect x="889.1" y="142.8" width="19.9" height="232.2" fill="#dc2626"/>
+<text x="867.2" y="393" text-anchor="middle" font-size="10.5" fill="#111827">Delhi</text>
+<text x="867.2" y="407" text-anchor="middle" font-size="9.5" fill="#6b7280">(8118)</text>
+<text x="24" y="448" font-size="10.5" fill="#6b7280">Source: openaq_canonical_observations (is_usable=TRUE). Units: ug/m3.</text>
+</svg>
