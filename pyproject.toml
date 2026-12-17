@@ -9,7 +9,11 @@ authors = [
   { name = "ParbhatDuddy", email = "duddyparbhat@gmail.com" },
 ]
 dependencies = [
+  "duckdb>=2.0.1",
   "httpx>=0.28.1",
+  "lightgbm>=4.7.0",
+  "mlflow-skinny>=3.18.2",
+  "numpy>=2.5.5",
   "pydantic>=2.10.6",
   "pydantic-settings>=2.7.1",
   "python-dotenv>=1.0.1",
