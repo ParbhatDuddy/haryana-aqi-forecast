@@ -1,4 +1,4 @@
-.PHONY: setup lint format typecheck test check coverage ingest train forecast clean
+.PHONY: setup lint format typecheck test check coverage ingest train reproduce forecast clean
 
 UV ?= python -m uv
 
@@ -26,10 +26,13 @@ coverage:
 	$(UV) run haryana-aqi discover-coverage
 
 ingest:
-	@echo "Phase 1 target: data ingestion will be implemented in Phase 1 after station approval."
+	$(UV) run haryana-aqi ingest --mode latest
 
 train:
-	@echo "Phase 4 target: model training will be implemented in Phase 4."
+	.venv\Scripts\python.exe scripts/run_phase4_experiments.py
+
+reproduce:
+	.venv\Scripts\python.exe scripts/reproduce_all.py
 
 forecast:
 	@echo "Phase 4/7 target: 72h forecast pipeline will be implemented in Phase 4+."

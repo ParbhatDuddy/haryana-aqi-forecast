@@ -1,0 +1,54 @@
+{
+  "generated_at_utc": "2026-12-17T15:57:54Z",
+  "tracking_store_type": "mlflow_local_file_store",
+  "experiment_name": "haryana_aqi_forecast",
+  "recommended_production_candidate": "exp_a_core_research",
+  "runs": {
+    "exp_a_core_research": {
+      "run_id": "c46a5e452cd54b519aaed7bd394c6c55",
+      "model_version": "haryana-pm25-exp_a_core_research-v20261217-edf6d57",
+      "metrics": {
+        "holdout_mae": 36.7004,
+        "holdout_rmse": 59.5726,
+        "holdout_pinball_q10": 7.4518,
+        "holdout_pinball_q50": 18.3502,
+        "holdout_pinball_q90": 12.0692,
+        "holdout_coverage_80": 0.6731,
+        "holdout_interval_width": 85.9042,
+        "holdout_skill_vs_persistence": 0.1593,
+        "cpcb_exact_accuracy": 0.4743,
+        "cpcb_within_one_accuracy": 0.8595,
+        "cpcb_severe_recall": 0.1831,
+        "cpcb_severe_precision": 0.5978
+      },
+      "artifact_paths": [
+        "data\\models\\phase_4\\exp_a_core_research_q10.txt",
+        "data\\models\\phase_4\\exp_a_core_research_q50.txt",
+        "data\\models\\phase_4\\exp_a_core_research_q90.txt"
+      ]
+    },
+    "exp_b_weather_proxy": {
+      "run_id": "b8b15d127a9a46708e7b59303fb59f74",
+      "model_version": "haryana-pm25-exp_b_weather_proxy-v20261217-edf6d57",
+      "metrics": {
+        "holdout_mae": 36.0809,
+        "holdout_rmse": 58.2877,
+        "holdout_pinball_q10": 7.3401,
+        "holdout_pinball_q50": 18.0404,
+        "holdout_pinball_q90": 11.8256,
+        "holdout_coverage_80": 0.6547,
+        "holdout_interval_width": 83.9685,
+        "holdout_skill_vs_persistence": 0.1735,
+        "cpcb_exact_accuracy": 0.4821,
+        "cpcb_within_one_accuracy": 0.8727,
+        "cpcb_severe_recall": 0.1915,
+        "cpcb_severe_precision": 0.5843
+      },
+      "artifact_paths": [
+        "data\\models\\phase_4\\exp_b_weather_proxy_q10.txt",
+        "data\\models\\phase_4\\exp_b_weather_proxy_q50.txt",
+        "data\\models\\phase_4\\exp_b_weather_proxy_q90.txt"
+      ]
+    }
+  }
+}
