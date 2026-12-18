@@ -11,18 +11,18 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
 
   if (points.length === 0) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-500 shadow-sm">
         No forecast horizon points available.
       </div>
     );
   }
 
-  const width = 820;
-  const height = 340;
-  const padL = 56;
-  const padR = 20;
-  const padT = 24;
-  const padB = 46;
+  const width = 860;
+  const height = 360;
+  const padL = 54;
+  const padR = 24;
+  const padT = 26;
+  const padB = 44;
   const plotW = width - padL - padR;
   const plotH = height - padT - padB;
 
@@ -43,10 +43,10 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
   const activePoint = hoverIdx !== null ? points[hoverIdx] : null;
 
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-sm">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
+          <h2 className="text-base font-bold tracking-tight text-slate-900">
             72-Hour PM2.5 Forecast — {stationName}
           </h2>
           <p className="text-xs text-slate-500">
@@ -54,21 +54,32 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
             120 / 250 breakpoints.
           </p>
         </div>
-        {activePoint && (
-          <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs">
-            <span className="font-semibold">+{activePoint.horizon_hours}h</span>{" "}
+        {activePoint ? (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-1.5 text-xs">
+            <span className="font-bold text-indigo-900">+{activePoint.horizon_hours}h</span>
             <span className="text-slate-600">
-              ({activePoint.target_time_ist.slice(5, 16).replace("T", " ")} IST)
+              {activePoint.target_time_ist.slice(5, 16).replace("T", " ")} IST
             </span>
-            : <span className="font-bold text-blue-700">{activePoint.q50.toFixed(1)}</span>{" "}
+            <span className="font-bold text-indigo-700">{activePoint.q50.toFixed(1)} ug/m3</span>
             <span className="text-slate-500">
-              [{activePoint.q10.toFixed(1)} - {activePoint.q90.toFixed(1)}] ug/m3
-            </span>{" "}
+              [{activePoint.q10.toFixed(1)} – {activePoint.q90.toFixed(1)}]
+            </span>
             <span
-              className="ml-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-900"
+              className="rounded-md px-2 py-0.5 text-[10px] font-bold text-slate-900 shadow-xs"
               style={{ backgroundColor: activePoint.aqi_color }}
             >
               {activePoint.aqi_category}
+            </span>
+          </div>
+        ) : (
+          <div className="flex items-center gap-3 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-indigo-600" />
+              Median (q50)
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-4 rounded-xs bg-indigo-200" />
+              [q10, q90] Band
             </span>
           </div>
         )}
@@ -80,12 +91,19 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
         role="img"
         aria-label={`72-hour PM2.5 forecast chart for ${stationName}`}
       >
+        <defs>
+          <linearGradient id="bandGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#6366f1" stopOpacity="0.32" />
+            <stop offset="100%" stopColor="#6366f1" stopOpacity="0.08" />
+          </linearGradient>
+        </defs>
+
         {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
           const val = maxY * frac;
           const y = sy(val);
           return (
             <g key={frac}>
-              <line x1={padL} y1={y} x2={padL + plotW} y2={y} stroke="#e2e8f0" />
+              <line x1={padL} y1={y} x2={padL + plotW} y2={y} stroke="#f1f5f9" strokeWidth="1.2" />
               <text x={padL - 8} y={y + 4} textAnchor="end" fontSize="11" fill="#64748b">
                 {val.toFixed(0)}
               </text>
@@ -93,7 +111,11 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
           );
         })}
 
-        {[60, 120, 250].map((bp) =>
+        {[
+          { bp: 60, lbl: "60 Mod" },
+          { bp: 120, lbl: "120 Poor" },
+          { bp: 250, lbl: "250 Sev" },
+        ].map(({ bp, lbl }) =>
           bp <= maxY ? (
             <g key={bp}>
               <line
@@ -105,18 +127,21 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
                 strokeDasharray="5,4"
               />
               <text x={padL + plotW - 4} y={sy(bp) - 4} textAnchor="end" fontSize="10" fill="#64748b">
-                {bp}
+                {lbl}
               </text>
             </g>
           ) : null
         )}
 
-        <polygon
-          fill="#93c5fd"
-          opacity="0.38"
-          points={[...bandUpper, ...bandLower].join(" ")}
+        <polygon fill="url(#bandGrad)" points={[...bandUpper, ...bandLower].join(" ")} />
+        <polyline
+          fill="none"
+          stroke="#4f46e5"
+          strokeWidth="2.6"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          points={medianLine}
         />
-        <polyline fill="none" stroke="#1d4ed8" strokeWidth="2.5" points={medianLine} />
 
         {points.map((p, i) => {
           if (i % 12 !== 0 && i !== points.length - 1) return null;
@@ -125,7 +150,7 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
             <text
               key={p.horizon_hours}
               x={x}
-              y={padT + plotH + 20}
+              y={padT + plotH + 22}
               textAnchor="middle"
               fontSize="11"
               fill="#475569"
@@ -142,16 +167,16 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
               y1={padT}
               x2={sx(hoverIdx)}
               y2={padT + plotH}
-              stroke="#1e40af"
+              stroke="#4338ca"
               strokeDasharray="3,3"
             />
             <circle
               cx={sx(hoverIdx)}
               cy={sy(points[hoverIdx].q50)}
-              r="4.5"
-              fill="#1d4ed8"
+              r="5"
+              fill="#4f46e5"
               stroke="#ffffff"
-              strokeWidth="1.5"
+              strokeWidth="2"
             />
           </g>
         )}
