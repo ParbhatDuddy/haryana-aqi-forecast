@@ -163,6 +163,11 @@ def _build_latest_station_context(
             if ts >= issue_ts - timedelta(hours=23) and ts <= issue_ts
         ]
         vals_168 = [v for _, v in by_loc_vals.get(lid, [])]
+        recent_6h = sorted(
+            ((ts, v) for ts, v in by_loc_vals.get(lid, []) if ts >= issue_ts - timedelta(hours=6)),
+            key=lambda x: x[0],
+        )
+        display_cur_pm25 = recent_6h[-1][1] if recent_6h else None
         roll = {
             "pm25_roll_mean_24h": float(np.mean(vals_24)) if vals_24 else None,
             "pm25_roll_std_24h": float(np.std(vals_24, ddof=1)) if len(vals_24) >= 2 else None,
@@ -232,7 +237,7 @@ def _build_latest_station_context(
                 "upwind_fire_frp_300km_72h": round(uf72, 4) if wdir is not None else None,
             }
 
-        ctx[lid] = {**lags, **roll, **spatial, **fire}
+        ctx[lid] = {**lags, **roll, **spatial, **fire, "_display_current_pm25": display_cur_pm25}
     return ctx
 
 
@@ -351,12 +356,18 @@ def generate_daily_forecast_artifacts(
     con = duckdb.connect(str(db_path), read_only=True)
     con.execute("SET TimeZone = 'UTC'")
     try:
+        target_stations = [s for s in stations_cfg.stations if s.role == "core_target"]
+        target_ids = [s.location_id for s in target_stations]
+        placeholders = ", ".join(["?"] * len(target_ids))
         latest_row = con.execute(
-            """
+            f"""
             SELECT MAX(canonical_timestamp_utc)
             FROM openaq_canonical_observations
-            WHERE is_usable = TRUE AND pm25_clean IS NOT NULL
-            """
+            WHERE is_usable = TRUE
+              AND pm25_clean IS NOT NULL
+              AND location_id IN ({placeholders})
+            """,
+            target_ids,
         ).fetchone()
         latest_obs_utc: datetime | None = latest_row[0] if latest_row else None
         if latest_obs_utc is None:
@@ -372,7 +383,6 @@ def generate_daily_forecast_artifacts(
         ctx_by_station = _build_latest_station_context(
             con=con, stations_cfg=stations_cfg, issue_ts=latest_obs_utc
         )
-        target_stations = [s for s in stations_cfg.stations if s.role == "core_target"]
 
         station_entries: list[dict[str, Any]] = []
         for st in target_stations:
@@ -406,7 +416,7 @@ def generate_daily_forecast_artifacts(
                 np.maximum(0.0, raw90),
             )
 
-            cur_pm25 = st_ctx.get("pm25_lag_0h")
+            cur_pm25 = st_ctx.get("_display_current_pm25")
             fc_list: list[dict[str, Any]] = []
             for h_idx, tgt in enumerate(target_times):
                 v10 = round(float(q10_s[h_idx]), 2)
