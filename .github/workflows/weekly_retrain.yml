@@ -25,6 +25,17 @@ jobs:
       - name: Install dependencies (wheels only)
         run: uv sync --no-build
 
+      - name: Restore cached DuckDB & Parquet state
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/processed
+            data/aqi.duckdb
+          key: aqi-retrain-data-${{ github.run_id }}
+          restore-keys: |
+            aqi-retrain-data-
+            aqi-data-
+
       - name: Ingest latest data before retrain
         env:
           OPENAQ_API_KEY: ${{ secrets.OPENAQ_API_KEY }}
@@ -33,6 +44,19 @@ jobs:
 
       - name: Run weekly retrain with metric gate
         run: uv run python scripts/run_weekly_retrain.py
+
+      - name: Publish promoted boosters to GitHub Release (models-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -f data/models/phase_4/exp_a_core_research_q50.txt ]; then
+            if gh release view models-latest >/dev/null 2>&1; then
+              gh release upload models-latest data/models/phase_4/exp_a_core_research_q*.txt --clobber
+            else
+              gh release create models-latest data/models/phase_4/exp_a_core_research_q*.txt \
+                --title "Latest Production Boosters" --notes "Automated weekly retrain boosters"
+            fi
+          fi
 
       - name: Open issue on failure
         if: failure()

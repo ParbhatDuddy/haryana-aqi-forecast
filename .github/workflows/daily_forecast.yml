@@ -25,11 +25,35 @@ jobs:
       - name: Install dependencies (wheels only)
         run: uv sync --no-build
 
+      - name: Restore cached DuckDB & Parquet state
+        uses: actions/cache@v4
+        with:
+          path: |
+            data/processed
+            data/aqi.duckdb
+          key: aqi-data-${{ github.run_id }}
+          restore-keys: |
+            aqi-data-
+
       - name: Ingest latest OpenAQ, Open-Meteo, and FIRMS data
         env:
           OPENAQ_API_KEY: ${{ secrets.OPENAQ_API_KEY }}
           FIRMS_MAP_KEY: ${{ secrets.FIRMS_MAP_KEY }}
         run: uv run haryana-aqi ingest --mode latest
+
+      - name: Download production boosters from GitHub Release (models-latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p data/models/phase_4
+          if gh release view models-latest >/dev/null 2>&1; then
+            gh release download models-latest -D data/models/phase_4 --pattern "exp_a_core_research_q*.txt" --clobber
+          else
+            uv run python scripts/build_phase3_features.py
+            uv run python scripts/run_phase4_experiments.py
+            gh release create models-latest data/models/phase_4/exp_a_core_research_q*.txt \
+              --title "Latest Production Boosters" --notes "Automated Phase 4/7 quantile boosters"
+          fi
 
       - name: Fetch previous forecast for scorecard (if data branch exists)
         continue-on-error: true
