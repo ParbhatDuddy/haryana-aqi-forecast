@@ -50,8 +50,8 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
             72-Hour PM2.5 Forecast — {stationName}
           </h2>
           <p className="text-xs text-slate-500">
-            Median (q50) with [q10, q90] uncertainty band (ug/m3, IST). Dashed lines = CPCB 60 /
-            120 / 250 breakpoints.
+            Median (q50) with [q10, q90] uncertainty band (ug/m3, IST). Dashed lines = CPCB
+            breakpoints (60 Moderate, 120 Poor, 250 Severe).
           </p>
         </div>
         {activePoint ? (
@@ -112,9 +112,9 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
         })}
 
         {[
-          { bp: 60, lbl: "60 Mod" },
+          { bp: 60, lbl: "60 Moderate" },
           { bp: 120, lbl: "120 Poor" },
-          { bp: 250, lbl: "250 Sev" },
+          { bp: 250, lbl: "250 Severe" },
         ].map(({ bp, lbl }) =>
           bp <= maxY ? (
             <g key={bp}>
@@ -192,11 +192,51 @@ export function ForecastChart({ points, stationName }: ForecastChartProps) {
               height={plotH}
               fill="transparent"
               onMouseEnter={() => setHoverIdx(i)}
+              onTouchStart={() => setHoverIdx(i)}
               onMouseLeave={() => setHoverIdx(null)}
             />
           );
         })}
       </svg>
+
+      <div className="mt-4 border-t border-slate-100 pt-3">
+        <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          Key Horizon Milestones (IST)
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+          {[1, 6, 12, 24, 48, 72]
+            .map((h) => points.find((p) => p.horizon_hours === h))
+            .filter((p): p is ForecastPoint => Boolean(p))
+            .map((pt) => (
+              <div
+                key={pt.horizon_hours}
+                className="rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-xs"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-slate-800">+{pt.horizon_hours}h</span>
+                  <span className="text-[10px] text-slate-500">
+                    {pt.target_time_ist.slice(11, 16)} IST
+                  </span>
+                </div>
+                <div className="mt-1 text-sm font-bold text-indigo-700">
+                  {pt.q50.toFixed(1)}{" "}
+                  <span className="text-[10px] font-normal text-slate-500">ug/m3</span>
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  [{pt.q10.toFixed(0)}–{pt.q90.toFixed(0)}]
+                </div>
+                <div className="mt-1.5">
+                  <span
+                    className="inline-block rounded-md px-1.5 py-0.5 text-[10px] font-semibold text-slate-900"
+                    style={{ backgroundColor: pt.aqi_color }}
+                  >
+                    {pt.aqi_category}
+                  </span>
+                </div>
+              </div>
+            ))}
+        </div>
+      </div>
     </div>
   );
 }

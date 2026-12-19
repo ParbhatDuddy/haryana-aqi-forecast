@@ -42,6 +42,15 @@ export interface ScorecardStationStat {
   coverage_80: number;
 }
 
+export interface ScorecardSeriesPoint {
+  location_id: number;
+  target_time_utc: string;
+  actual_pm25: number;
+  q10: number;
+  q50: number;
+  q90: number;
+}
+
 export interface ScorecardPayload {
   available: boolean;
   previous_issued_at_utc?: string;
@@ -49,6 +58,7 @@ export interface ScorecardPayload {
   overall_mae?: number;
   overall_coverage_80?: number;
   stations: Record<string, ScorecardStationStat>;
+  series?: ScorecardSeriesPoint[];
 }
 
 export interface FireHotspot {

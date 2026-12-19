@@ -5,6 +5,7 @@ import type { FireHotspot, StationForecast } from "../types";
 interface StationMapProps {
   stations: StationForecast[];
   hotspots: FireHotspot[];
+  issuedAtUtc?: string;
   selectedId: number;
   onSelectStation: (locationId: number) => void;
 }
@@ -12,6 +13,7 @@ interface StationMapProps {
 export function StationMap({
   stations,
   hotspots,
+  issuedAtUtc,
   selectedId,
   onSelectStation,
 }: StationMapProps) {
@@ -76,22 +78,60 @@ export function StationMap({
     }
   }, [stations, hotspots, selectedId, onSelectStation]);
 
+  const totalFrp = hotspots.reduce((sum, h) => sum + h.frp, 0);
+  const maxFrp = hotspots.reduce((mx, h) => (h.frp > mx ? h.frp : mx), 0);
+  const cutoff24Ms = issuedAtUtc ? Date.parse(issuedAtUtc) - 24 * 3600 * 1000 : null;
+  const last24hCount =
+    cutoff24Ms !== null
+      ? hotspots.filter((h) => Date.parse(h.acq_utc) >= cutoff24Ms).length
+      : null;
+
   return (
-    <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+    <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+      <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="text-base font-semibold text-slate-900">
-            Stations &amp; Recent NASA FIRMS N20 Hotspots
+          <h2 className="text-base font-bold tracking-tight text-slate-900">
+            Monitoring Stations &amp; NASA FIRMS N20 Fire Hotspots
           </h2>
           <p className="text-xs text-slate-500">
-            Click a station marker to switch forecast. Orange dots = last 72h VIIRS_NOAA20 fire
-            detections ({hotspots.length}).
+            Click any station marker to switch forecast. Orange circles = last 72h VIIRS_NOAA20
+            active-fire detections.
           </p>
         </div>
       </div>
+
+      <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            72h Hotspots
+          </div>
+          <div className="text-sm font-bold text-slate-900">{hotspots.length}</div>
+        </div>
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Last 24h Fires
+          </div>
+          <div className="text-sm font-bold text-orange-600">
+            {last24hCount !== null ? last24hCount : "N/A"}
+          </div>
+        </div>
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Total Fire Power
+          </div>
+          <div className="text-sm font-bold text-slate-900">{totalFrp.toFixed(0)} MW</div>
+        </div>
+        <div className="rounded-xl bg-slate-50 px-3 py-2">
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Peak Fire FRP
+          </div>
+          <div className="text-sm font-bold text-slate-900">{maxFrp.toFixed(1)} MW</div>
+        </div>
+      </div>
+
       <div
         ref={containerRef}
-        className="h-72 w-full rounded-lg border border-slate-200 sm:h-80"
+        className="h-72 w-full rounded-xl border border-slate-200 sm:h-80"
         aria-label="Map of CPCB stations and NASA FIRMS fire hotspots"
       />
     </div>

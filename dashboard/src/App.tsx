@@ -96,6 +96,30 @@ export function App() {
                 ? `Issued: ${forecast.issued_at_ist} (${forecast.issued_at_utc}) · Model: ${forecast.model_candidate}`
                 : "Loading latest forecast metadata..."}
             </p>
+            {forecast && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 font-semibold ${
+                    forecast.staleness_check.is_fresh
+                      ? "bg-emerald-500/20 text-emerald-200"
+                      : "bg-amber-500/20 text-amber-200"
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      forecast.staleness_check.is_fresh ? "bg-emerald-400" : "bg-amber-400"
+                    }`}
+                  />
+                  {forecast.staleness_check.is_fresh ? "Fresh Feed" : "Stale Feed"}
+                  {forecast.staleness_check.age_hours !== null
+                    ? ` · ${forecast.staleness_check.age_hours.toFixed(1)}h lag`
+                    : ""}
+                </span>
+                <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-slate-200">
+                  Generated: {forecast.generated_at_utc}
+                </span>
+              </div>
+            )}
           </div>
           <nav className="flex gap-2" aria-label="Dashboard sections">
             <button
@@ -194,10 +218,13 @@ export function App() {
                 </div>
               </section>
 
-              <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    Current Observed
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Current Observed
+                    </span>
+                    <span className="text-[10px] text-slate-400">CPCB bands</span>
                   </div>
                   <div className="mt-1.5 flex items-baseline justify-between gap-2">
                     <span className="text-2xl font-bold text-slate-900">
@@ -220,8 +247,24 @@ export function App() {
                 </div>
 
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
-                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                    +24h Forecast (q50)
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      +24h Forecast (q50)
+                    </span>
+                    {fc24 && selectedStation.current_pm25_ug_m3 !== null && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${
+                          fc24.q50 - selectedStation.current_pm25_ug_m3 > 5
+                            ? "bg-rose-50 text-rose-700"
+                            : fc24.q50 - selectedStation.current_pm25_ug_m3 < -5
+                              ? "bg-emerald-50 text-emerald-700"
+                              : "bg-slate-100 text-slate-600"
+                        }`}
+                      >
+                        {fc24.q50 - selectedStation.current_pm25_ug_m3 >= 0 ? "+" : ""}
+                        {(fc24.q50 - selectedStation.current_pm25_ug_m3).toFixed(0)} vs now
+                      </span>
+                    )}
                   </div>
                   <div className="mt-1.5 flex items-baseline justify-between gap-2">
                     <span className="text-2xl font-bold text-indigo-700">
@@ -234,6 +277,16 @@ export function App() {
                       </span>
                     )}
                   </div>
+                  {fc24 && (
+                    <div className="mt-1.5">
+                      <span
+                        className="inline-block rounded-md px-2 py-0.5 text-[10px] font-semibold text-slate-900"
+                        style={{ backgroundColor: fc24.aqi_color }}
+                      >
+                        {fc24.aqi_category}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
@@ -251,6 +304,16 @@ export function App() {
                       </span>
                     )}
                   </div>
+                  {fc72 && (
+                    <div className="mt-1.5">
+                      <span
+                        className="inline-block rounded-md px-2 py-0.5 text-[10px] font-semibold text-slate-900"
+                        style={{ backgroundColor: fc72.aqi_color }}
+                      >
+                        {fc72.aqi_category}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm">
@@ -266,6 +329,19 @@ export function App() {
                       <span className="text-[11px] text-slate-500">at +{peak72.horizon_hours}h</span>
                     )}
                   </div>
+                  {peak72 && (
+                    <div className="mt-1.5 flex items-center justify-between gap-2">
+                      <span
+                        className="inline-block rounded-md px-2 py-0.5 text-[10px] font-semibold text-slate-900"
+                        style={{ backgroundColor: peak72.aqi_color }}
+                      >
+                        {peak72.aqi_category}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        {peak72.target_time_ist.slice(5, 16).replace("T", " ")} IST
+                      </span>
+                    </div>
+                  )}
                 </div>
               </section>
 
@@ -274,19 +350,119 @@ export function App() {
                 stationName={`${selectedStation.city} (${selectedStation.location_id})`}
               />
 
+              <section className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold tracking-tight text-slate-900">
+                      Regional Station Comparison (All {forecast.stations.length} CPCB Targets)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Click any row to inspect its 72-hour forecast trajectory. Categories use CPCB
+                      24-hour PM2.5 bands as indicative labels.
+                    </p>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full min-w-[640px] text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-slate-500">
+                        <th className="py-2 pr-3">City / Station</th>
+                        <th className="py-2 pr-3">State</th>
+                        <th className="py-2 pr-3 text-right">Current (ug/m3)</th>
+                        <th className="py-2 pr-3">PM2.5 Category (CPCB)</th>
+                        <th className="py-2 pr-3 text-right">+24h q50 [q10–q90]</th>
+                        <th className="py-2 pr-3 text-right">+72h q50 [q10–q90]</th>
+                        <th className="py-2 text-right">72h Peak</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {forecast.stations.map((st) => {
+                        const s24 = st.forecast_72h.find((p) => p.horizon_hours === 24);
+                        const s72 = st.forecast_72h.find((p) => p.horizon_hours === 72);
+                        const sPeak =
+                          st.forecast_72h.length > 0
+                            ? st.forecast_72h.reduce((a, b) => (b.q50 > a.q50 ? b : a))
+                            : null;
+                        const active = st.location_id === selectedStation.location_id;
+                        return (
+                          <tr
+                            key={st.location_id}
+                            onClick={() => setSelectedId(st.location_id)}
+                            className={`cursor-pointer border-b border-slate-100 transition hover:bg-slate-50 ${
+                              active ? "bg-indigo-50/60" : ""
+                            }`}
+                          >
+                            <td className="py-2 pr-3 font-semibold text-slate-900">
+                              {st.city}{" "}
+                              <span className="font-normal text-slate-400">({st.location_id})</span>
+                            </td>
+                            <td className="py-2 pr-3 text-slate-600">{st.state}</td>
+                            <td className="py-2 pr-3 text-right font-semibold text-slate-900">
+                              {st.current_pm25_ug_m3 !== null
+                                ? st.current_pm25_ug_m3.toFixed(1)
+                                : "N/A"}
+                            </td>
+                            <td className="py-2 pr-3">
+                              {st.current_aqi_category ? (
+                                <span
+                                  className="inline-block rounded-md px-2 py-0.5 text-[10px] font-semibold text-slate-900"
+                                  style={{
+                                    backgroundColor: st.current_aqi_color ?? "#e2e8f0",
+                                  }}
+                                >
+                                  {st.current_aqi_category}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">N/A</span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-3 text-right text-slate-700">
+                              {s24
+                                ? `${s24.q50.toFixed(1)} [${s24.q10.toFixed(0)}–${s24.q90.toFixed(0)}]`
+                                : "N/A"}
+                            </td>
+                            <td className="py-2 pr-3 text-right text-slate-700">
+                              {s72
+                                ? `${s72.q50.toFixed(1)} [${s72.q10.toFixed(0)}–${s72.q90.toFixed(0)}]`
+                                : "N/A"}
+                            </td>
+                            <td className="py-2 text-right font-semibold text-indigo-700">
+                              {sPeak ? `${sPeak.q50.toFixed(1)} (+${sPeak.horizon_hours}h)` : "N/A"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
               <section className="grid gap-4 lg:grid-cols-2">
                 <StationMap
                   stations={forecast.stations}
                   hotspots={hotspots?.hotspots ?? []}
+                  issuedAtUtc={forecast.issued_at_utc}
                   selectedId={selectedStation.location_id}
                   onSelectStation={setSelectedId}
                 />
-                <ScorecardPanel scorecard={scorecard} stations={forecast.stations} />
+                <ScorecardPanel
+                  scorecard={scorecard}
+                  stations={forecast.stations}
+                  selectedId={selectedStation.location_id}
+                />
               </section>
             </>
           )
         )}
       </main>
+
+      <footer className="border-t border-slate-200 bg-white/80 py-4 text-center text-xs text-slate-500">
+        <div className="mx-auto max-w-6xl px-4">
+          Informational portfolio forecast only — NOT an official AQI source. Data sources: OpenAQ
+          v3 (CPCB / IMD / DPCC / HSPCB / CPCC / AirNow), NASA FIRMS VIIRS_NOAA20, Open-Meteo,
+          OpenStreetMap.
+        </div>
+      </footer>
     </div>
   );
 }
